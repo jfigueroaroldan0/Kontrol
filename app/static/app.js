@@ -1934,6 +1934,19 @@
     show("topologia");
   }
 
+  // ---- tema claro / oscuro --------------------------------------------
+  function syncThemeBtn() {
+    var dark = document.documentElement.getAttribute("data-theme") !== "light";
+    var label = dark ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
+    nf("themebtn").title = label; nf("themebtn").setAttribute("aria-label", label);
+  }
+  function toggleTheme() {
+    var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("nexora-theme", next); } catch (e) {}
+    syncThemeBtn();
+  }
+
   // ---- arranque --------------------------------------------------------
   async function init() {
     wireChips("tipofilter");
@@ -1982,6 +1995,8 @@
     nf("newvmmodal-save").addEventListener("click", saveNewVm);
     nf("newvmmodal").addEventListener("click", function (e) { if (e.target.id === "newvmmodal") nf("newvmmodal").hidden = true; });
 
+    nf("themebtn").addEventListener("click", toggleTheme);
+    syncThemeBtn();
     wireProjects();
     wireTopology();
     try { modules = await api("/api/projects"); } catch (e) { modules = []; }

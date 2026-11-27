@@ -406,6 +406,10 @@ tbody tr:hover td { background: var(--surface-2); }
 .tinspect h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .tinspect p { margin: 10px 0; }
 
+/* ---- botón de tema ---- */
+.tbtn.icon { padding: 7px 9px; }
+.tbtn.icon svg { margin: 0; }
+:root[data-theme="light"] #themebtn .i-sun, :root:not([data-theme="light"]) #themebtn .i-moon { display: none; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media (max-width: 960px) {
   .detail { grid-template-columns: 1fr; }
