@@ -324,6 +324,11 @@ def network_action(backend: str, name: str, body: NetActionBody) -> dict:
     return {"ok": True}
 
 
+@app.get("/api/topology")
+def topology() -> dict:
+    return manager.topology()
+
+
 @app.get("/api/modules")
 def list_modules() -> list:
     return db.list_modules()

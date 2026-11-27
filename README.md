@@ -20,6 +20,7 @@ Nexora reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, l
 | **Buscador y filtros** | Por nombre, IP, etiqueta o descripción; y por estado, tipo y proyecto |
 | **Ciclo de vida** | Arrancar, apagar, reiniciar, forzar apagado, pausar y reanudar |
 | **Proyectos** | Vista de tablero por proyecto: crear/editar/borrar proyectos (nombre, color, descripción, notas), arrastrar máquinas entre proyectos y ordenarlas, agrupar por proyecto o por tipo, y **encender/apagar el proyecto entero** en orden (al apagar, en orden inverso) con progreso por máquina. Borrar un proyecto no borra máquinas. Persistido en SQLite |
+| **Topología** | Esquema por proyecto de sus máquinas y las redes/bridges a los que están conectadas (sacado de la configuración: XML de libvirt, redes Docker y `lxc.net.N.link`, también con la máquina apagada). Ramas de color por red, redes compartidas entre proyectos marcadas, zoom/ajustar, mover tarjetas, desplazar el fondo, resaltar recorridos, inspector de red y acceso a la ficha |
 | **Métricas del host** | CPU, RAM y disco del anfitrión (psutil) |
 | **Ficha de máquina** | Características, discos, interfaces y usuarios `/etc/passwd` (vía guest-agent / exec / lxc-attach) |
 | **Redes** | Redes de libvirt y Docker con modo, CIDR, puerta de enlace, DHCP y máquinas conectadas |
@@ -27,7 +28,7 @@ Nexora reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, l
 
 ### Pendiente (próximas iteraciones)
 
-Crear máquinas (KVM desde ISO/clonar/qcow2+cloud-init, LXC desde `lxc-download`, Docker con puertos/volúmenes), snapshots, añadir/ampliar/quitar discos, cambiar IPs e interfaces desde la UI, pantalla gráfica con **virt-viewer** (fichero `.vv`), topología por proyecto y exportación de un proyecto a Markdown. La estructura ya está preparada para añadirlas.
+Crear máquinas (KVM desde ISO/clonar/qcow2+cloud-init, LXC desde `lxc-download`, Docker con puertos/volúmenes), snapshots, añadir/ampliar/quitar discos, cambiar IPs e interfaces desde la UI, pantalla gráfica con **virt-viewer** (fichero `.vv`) y exportación de un proyecto a Markdown. La estructura ya está preparada para añadirlas.
 
 ---
 
@@ -152,6 +153,7 @@ Instala la entrada `.desktop` y el icono en `~/.local/share`. Después busca **N
 | PUT | `/api/machines/{id}/project-position` | Mueve/ordena una máquina (`project`, `before_id`, `after`) |
 | POST | `/api/projects/{nombre}/actions` | Enciende o apaga todo el proyecto (`action`, `confirmed`) |
 | GET | `/api/jobs/{id}` | Progreso de una operación de proyecto |
+| GET | `/api/topology` | Redes (nodos) y conexiones máquina→red para la topología |
 | WS | `/ws/console/{id}` | Consola interactiva (PTY) |
 
 ---

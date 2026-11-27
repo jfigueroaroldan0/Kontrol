@@ -127,6 +127,45 @@ class Manager:
                 continue
         return out
 
+    def topology(self) -> dict[str, Any]:
+        """Redes (nodos) y conexiones máquina→red sacadas de la configuración.
+        Un bridge que pertenece a una red conocida (p. ej. virbr0 = red «default»
+        de libvirt, docker0 = «bridge» de Docker) se dibuja como esa red."""
+        nodes: dict[str, dict[str, Any]] = {}
+        by_bridge: dict[str, str] = {}
+        for n in self.networks():
+            nid = f"{n['backend']}:{n['name']}"
+            nodes[nid] = {"id": nid, "backend": n["backend"], "name": n["name"], "kind": n.get("mode") or "red",
+                          "cidr": n.get("cidr") or "—", "gateway": n.get("gateway") or "—",
+                          "dhcp": n.get("dhcp") or "—", "bridge": n.get("bridge") or "",
+                          "active": n.get("active"), "declared": False}
+            if n.get("bridge") and n["bridge"] not in by_bridge:
+                by_bridge[n["bridge"]] = nid
+        edges: dict[tuple[str, str], dict[str, Any]] = {}
+        for be in self._enabled_available():
+            try:
+                links = be.links()
+            except (BackendError, NotImplementedError):
+                continue
+            for ln in links:
+                if ln["kind"] == "network":
+                    nid = f"{ln['backend']}:{ln['name']}"
+                    if nid not in nodes:
+                        nodes[nid] = {"id": nid, "backend": ln["backend"], "name": ln["name"],
+                                      "kind": "red declarada", "cidr": "—", "gateway": "—", "dhcp": "—",
+                                      "bridge": "", "active": None, "declared": True}
+                else:
+                    nid = by_bridge.get(ln["name"]) or f"host:{ln['name']}"
+                    if nid not in nodes:
+                        nodes[nid] = {"id": nid, "backend": "host", "name": ln["name"],
+                                      "kind": "bridge del anfitrión" if ln["kind"] == "bridge" else "interfaz del anfitrión",
+                                      "cidr": "—", "gateway": "—", "dhcp": "—", "bridge": ln["name"],
+                                      "active": None, "declared": False}
+                e = edges.setdefault((ln["machine"], nid), {"machine": ln["machine"], "network": nid, "interfaces": []})
+                if ln.get("iface") and ln["iface"] not in e["interfaces"]:
+                    e["interfaces"].append(ln["iface"])
+        return {"networks": list(nodes.values()), "edges": list(edges.values())}
+
     def create_network(self, spec: dict[str, Any]) -> None:
         self.backend(spec.get("backend", "")).create_network(spec)
 

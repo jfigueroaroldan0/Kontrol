@@ -368,6 +368,44 @@ tbody tr:hover td { background: var(--surface-2); }
 .plist .pl-st { margin-left: auto; color: var(--ink-3); font-size: 12px; text-align: right; }
 .sdot.s-crit { background: var(--crit); }
 
+/* ---- topología ---- */
+.tlegend { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 12px; color: var(--ink-2); margin: 0 0 14px; }
+.tlegend > span { display: flex; align-items: center; gap: 6px; }
+.tl-net, .tl-vm { width: 14px; height: 10px; border-radius: 3px; border: 1px solid var(--line); background: var(--surface); }
+.tl-net { border-top: 3px solid var(--accent); }
+#topoboard { display: flex; flex-direction: column; gap: 16px; }
+.tsec { padding: 0; overflow: hidden; }
+.tsec-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.tsec-h h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 0 0 2px; }
+.tsec-h .sub { color: var(--ink-3); font-size: 12px; }
+.tsec-tools { display: flex; align-items: center; gap: 6px; }
+.tzoom { font-size: 12px; color: var(--ink-2); min-width: 42px; text-align: center; }
+.tview { overflow: auto; max-height: 82vh; padding: 8px; cursor: grab; background:
+  radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0 / 22px 22px; }
+.tview.panning { cursor: grabbing; }
+.tsizer { position: relative; }
+.tcanvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.tlinks { position: absolute; inset: 0; overflow: visible; }
+.thalo { stroke: var(--surface); stroke-width: 7; fill: none; }
+.tnode { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 4px; text-align: left; font: inherit; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: grab; touch-action: none; user-select: none;
+  box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.tnode:hover { border-color: var(--accent); }
+.tnode:active { cursor: grabbing; }
+.tnode strong { display: flex; align-items: center; gap: 7px; font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tnode strong .badge { margin-left: auto; }
+.tnode span, .tnode small { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tnode small { color: var(--ink-3); font-family: var(--font-mono); }
+.tnet { border-top-width: 4px; }
+.tnet.sel { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
+.tnet strong i, .tmember i, .tinspect h4 i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.tvm small { font-family: var(--font-ui); }
+.tmember { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.tmember > span { display: inline-flex; align-items: center; gap: 5px; }
+.tinspect { border-top: 1px solid var(--line); padding: 12px 16px; font-size: 13px; }
+.tinspect h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.tinspect p { margin: 10px 0; }
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media (max-width: 960px) {
   .detail { grid-template-columns: 1fr; }

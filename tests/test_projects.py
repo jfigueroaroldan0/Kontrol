@@ -37,3 +37,12 @@ def test_project_action_validation():
     assert client.post("/api/projects/NoExiste/actions", json={"action": "start", "confirmed": True}).status_code == 404
     # sin máquinas reales asignadas (los backends del test no listan kvm:x)
     assert client.post("/api/projects/PAct/actions", json={"action": "start", "confirmed": True}).status_code == 400
+
+
+def test_topology_shape():
+    r = client.get("/api/topology")
+    assert r.status_code == 200
+    data = r.json()
+    assert isinstance(data["networks"], list) and isinstance(data["edges"], list)
+    ids = {n["id"] for n in data["networks"]}
+    assert all(e["network"] in ids for e in data["edges"])

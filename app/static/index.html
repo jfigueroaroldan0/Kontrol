@@ -34,6 +34,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
       <span class="t">Proyectos</span><span class="count" id="navprojcount"></span>
     </button>
+    <button class="nav" data-view="topologia">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="7" height="5" rx="1"/><rect x="15" y="3" width="7" height="5" rx="1"/><rect x="8.5" y="16" width="7" height="5" rx="1"/><path d="M5.5 8v3.5h13V8M12 11.5V16"/></svg>
+      <span class="t">Topología</span>
+    </button>
     <button class="nav" data-view="redes">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4m0 0l-5.5 5m5.5-5l5.5 5"/></svg>
       <span class="t">Redes</span>
@@ -136,6 +140,30 @@
       </div>
       <div class="pboard" id="pboard"></div>
       <div class="note pnote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span id="pnote-text">Arrastra las máquinas para ordenarlas o cambiarlas de proyecto. El orden es el de encendido (y el inverso al apagar). Los proyectos organizan máquinas; no crean aislamiento de red ni de permisos.</span></div>
+    </section>
+
+    <!-- TOPOLOGÍA -->
+    <section class="view" data-view="topologia" hidden>
+      <div class="viewhead"><h2>Topología</h2><span class="sub">El esquema de máquinas y redes de cada proyecto.</span></div>
+      <div class="maqctrls">
+        <label class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input id="topsearch" type="search" placeholder="Buscar máquina o IP…" autocomplete="off">
+        </label>
+        <div class="filters"><span class="flabel">Proyecto</span><select class="statesel" id="topscope"></select></div>
+        <div class="filters"><span class="flabel">Tipo</span>
+          <select class="statesel" id="toptype">
+            <option value="all">Todos los tipos</option><option value="kvm">KVM</option><option value="docker">Docker</option><option value="lxc">LXC</option>
+          </select>
+        </div>
+      </div>
+      <div class="tlegend">
+        <span><i class="tl-net"></i>Redes y bridges</span><span><i class="tl-vm"></i>Máquinas</span>
+        <span><span class="sdot s-run"></span>Encendida</span><span><span class="sdot s-stop"></span>Apagada</span><span><span class="sdot s-pause"></span>Pausada</span>
+        <span class="muted">Las líneas son interfaces configuradas, no pruebas de conectividad.</span>
+      </div>
+      <div id="topoboard"></div>
+      <div class="note pnote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>Cada red une sus máquinas mediante ramas; las máquinas con varias interfaces enlazan las redes del escenario. Pasa el cursor para resaltar un recorrido, mueve las tarjetas, arrastra el fondo para desplazarte, pulsa una red para ver sus datos o una máquina para abrir su ficha. Una red puede estar compartida entre proyectos.</span></div>
     </section>
 
     <!-- FICHA -->

@@ -22,6 +22,7 @@
     grow: '<path d="M15 3h6v6M10 14L21 3M9 21H3v-6M3 21l7-7"/>',
     cpu: '<rect x="7" y="7" width="10" height="10" rx="1"/><path d="M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    topo: '<rect x="2" y="3" width="7" height="5" rx="1"/><rect x="15" y="3" width="7" height="5" rx="1"/><rect x="8.5" y="16" width="7" height="5" rx="1"/><path d="M5.5 8v3.5h13V8M12 11.5V16"/>',
   };
   var TY = { kvm: ["b-kvm", "KVM"], docker: ["b-docker", "Docker"], lxc: ["b-lxc", "LXC"] };
   var ST = {
@@ -82,8 +83,8 @@
   var pendingOff = {};         // ids de máquinas que hemos mandado apagar (aún en marcha)
 
   // ---- navegación entre vistas ----------------------------------------
-  var VIEWS = ["maquinas", "proyectos", "ficha", "redes", "consola"];
-  var TITLES = { maquinas: "Máquinas", proyectos: "Proyectos", ficha: "Ficha de máquina", redes: "Redes", consola: "Consola" };
+  var VIEWS = ["maquinas", "proyectos", "topologia", "ficha", "redes", "consola"];
+  var TITLES = { maquinas: "Máquinas", proyectos: "Proyectos", topologia: "Topología", ficha: "Ficha de máquina", redes: "Redes", consola: "Consola" };
   function show(v) {
     if (VIEWS.indexOf(v) < 0) v = "maquinas";
     document.querySelectorAll("section.view").forEach(function (s) {
@@ -96,6 +97,7 @@
     if (TITLES[v]) t.textContent = TITLES[v];
     try { location.hash = v; } catch (e) {}
     if (v === "proyectos") renderProjects();
+    if (v === "topologia") { renderTopology(); loadTopology(); }
     if (v === "redes") loadNetworks();
     if (v === "consola") fillConsoleSelect();
     window.scrollTo(0, 0);
@@ -202,6 +204,7 @@
       renderCounts(results[1]);
       renderRows();
       renderProjects();
+      if (!nf("topoboard").closest("section").hidden) renderTopology();
     } catch (e) {
       toast("No se pudieron cargar las máquinas: " + e.message, "err");
     }
@@ -1331,6 +1334,9 @@
     sel.innerHTML = html;
     sel.value = (cur === "all" || cur === "__none__" || modules.some(function (m) { return m.name === cur; })) ? cur : "all";
     nf("navprojcount").textContent = modules.length || "";
+    var ts = nf("topscope"), tcur = ts.value || "all";
+    ts.innerHTML = html;
+    ts.value = (tcur === "all" || tcur === "__none__" || modules.some(function (m) { return m.name === tcur; })) ? tcur : "all";
   }
 
   function projCard(m) {
@@ -1352,6 +1358,7 @@
     html += '<button class="tbtn sm" data-pact="start" ' + (busy || none ? "disabled" : "") + ">" + svg(ICON.play) + "Encender</button>";
     html += '<button class="tbtn sm" data-pact="stop" ' + (busy || none ? "disabled" : "") + ">" + svg(ICON.power) + "Apagar</button>";
     if (job) html += '<button class="tbtn sm" data-pact="job">' + (busy ? "Ver progreso" : "Ver resultado") + "</button>";
+    html += '<button class="tbtn sm" data-pact="topo">' + svg(ICON.topo) + "Topología</button>";
     html += '<button class="iact" title="Editar proyecto" data-pact="edit">' + svg(ICON.edit) + "</button>";
     return html + "</div>";
   }
@@ -1457,6 +1464,7 @@
         var name = act.closest(".pgroup").getAttribute("data-group");
         var a = act.getAttribute("data-pact");
         if (a === "edit") openProjModal(name);
+        else if (a === "topo") openTopology(name);
         else if (a === "job") openPower(name, projJobs[name].action, projJobs[name]);
         else openPower(name, a, null);
         return;
@@ -1608,12 +1616,333 @@
     nf("powermodal").addEventListener("click", function (e) { if (e.target.id === "powermodal") nf("powermodal").hidden = true; });
   }
 
+  // ---- topología -------------------------------------------------------
+  // Por proyecto: las redes a las que están conectadas sus máquinas, con una
+  // rama de color por red. Capas alternas máquina/red; las máquinas con varias
+  // interfaces enlazan las ramas. Se pueden mover las tarjetas, hacer zoom y
+  // arrastrar el fondo para desplazarse.
+  var topoData = null;         // {networks, edges} de /api/topology
+  var topoState = {};          // por proyecto: {zoom, pos, inspected, fitted}
+  var topoBusy = false;        // arrastrando: no re-renderizar
+  var TOPO = { nw: 210, nh: 84, mw: 236, mh: 112, col: 320, row: 160 };
+  var TOPO_COLORS = ["#3576cf", "#0e9475", "#a55bd3", "#d28b18", "#d45076", "#248da8", "#8370d4", "#a26631", "#8b9540", "#cd5e44", "#437c93", "#9c6593"];
+  var BACKEND_LABEL = { kvm: "KVM", docker: "Docker", lxc: "LXC", host: "Anfitrión" };
+
+  async function loadTopology() {
+    try { topoData = await api("/api/topology"); }
+    catch (e) { topoData = { networks: [], edges: [] }; toast("No se pudo leer la topología: " + e.message, "err"); }
+    renderTopology();
+  }
+
+  function topoColorMap() {
+    var ids = (topoData ? topoData.networks : []).map(function (n) { return n.id; }).sort();
+    var m = {}; ids.forEach(function (id, i) { m[id] = TOPO_COLORS[i % TOPO_COLORS.length]; }); return m;
+  }
+
+  function layoutTopo(g) {
+    var keys = g.machines.map(function (m) { return "vm:" + m.id; }).concat(g.networks.map(function (n) { return "net:" + n.id; }));
+    var nb = {}; keys.forEach(function (k) { nb[k] = []; });
+    g.edges.forEach(function (e) {
+      var a = nb["vm:" + e.machine], b = nb["net:" + e.network];
+      if (a && b) { a.push("net:" + e.network); b.push("vm:" + e.machine); }
+    });
+    var order = {}; keys.forEach(function (k, i) { order[k] = i; });
+    var outward = {}; g.networks.forEach(function (n) { if (/^(nat|route|ruta|open|abierta)$/i.test(n.kind)) outward["net:" + n.id] = 1; });
+    var unseen = keys.slice(), pos = {}, top = 24, width = 760;
+    while (unseen.length) {
+      var first = unseen[0], comp = [first], found = {}; found[first] = 1;
+      for (var i = 0; i < comp.length; i++) nb[comp[i]].forEach(function (n) { if (!found[n]) { found[n] = 1; comp.push(n); } });
+      var vms = comp.filter(function (k) { return k.indexOf("vm:") === 0; });
+      var gws = vms.filter(function (k) { return nb[k].length > 1 && nb[k].some(function (n) { return outward[n]; }); });
+      var leaves = vms.filter(function (k) { return nb[k].length === 1; });
+      var cand = (gws.length ? gws : leaves.length ? leaves : vms.length ? vms : comp).slice();
+      cand.sort(function (a, b) { return (nb[a].length - nb[b].length) || (order[a] - order[b]); });
+      var root = cand[0], depth = {}, queue = [root], layers = [];
+      depth[root] = 0;
+      for (var q = 0; q < queue.length; q++) {
+        var k = queue[q], d = depth[k];
+        (layers[d] = layers[d] || []).push(k);
+        unseen.splice(unseen.indexOf(k), 1);
+        nb[k].forEach(function (n) { if (!(n in depth)) { depth[n] = d + 1; queue.push(n); } });
+      }
+      var sortLayer = function (idx, adj) {
+        var prev = layers[adj], rank = {};
+        prev.forEach(function (k, j) { rank[k] = (j + 0.5) / prev.length; });
+        var avg = function (k) {
+          var v = nb[k].filter(function (n) { return n in rank; }).map(function (n) { return rank[n]; });
+          return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : 0.5;
+        };
+        layers[idx].sort(function (a, b) { return avg(a) - avg(b) || order[a] - order[b]; });
+      };
+      for (var pass = 0; pass < 4; pass++) {
+        for (var l = 1; l < layers.length; l++) sortLayer(l, l - 1);
+        for (var l2 = layers.length - 2; l2 >= 0; l2--) sortLayer(l2, l2 + 1);
+      }
+      var h = Math.max.apply(null, layers.map(function (x) { return x.length; })) * TOPO.row + 24;
+      layers.forEach(function (layer, col) {
+        layer.forEach(function (k, row) {
+          var vm = k.indexOf("vm:") === 0, w = vm ? TOPO.mw : TOPO.nw, hh = vm ? TOPO.mh : TOPO.nh;
+          pos[k] = { x: 32 + col * TOPO.col + (TOPO.mw - w) / 2, y: top + (row + 0.5) * h / layer.length - hh / 2 };
+        });
+      });
+      width = Math.max(width, 32 + (layers.length - 1) * TOPO.col + TOPO.mw + 32);
+      top += h + 48;
+    }
+    return { pos: pos, width: width, height: Math.max(220, top) };
+  }
+
+  function routeTopo(g, pos) {
+    var box = function (k) {
+      var p = pos[k], vm = k.indexOf("vm:") === 0;
+      return { x: p.x, y: p.y, w: vm ? TOPO.mw : TOPO.nw, h: vm ? TOPO.mh : TOPO.nh };
+    };
+    var side = function (a, b) {
+      if (a.x < b.x + b.w + 16 && b.x < a.x + a.w + 16) return "right";
+      return a.x + a.w / 2 < b.x + b.w / 2 ? "right" : "left";
+    };
+    var ok = function (e) { return pos["net:" + e.network] && pos["vm:" + e.machine]; };
+    var netIdx = {}; g.networks.forEach(function (n, i) { netIdx[n.id] = i; });
+    return g.edges.filter(ok).map(function (edge) {
+      var a = box("net:" + edge.network), b = box("vm:" + edge.machine), ns = side(a, b), ms = side(b, a);
+      var sib = g.edges.filter(function (e) { return e.machine === edge.machine && ok(e) && side(b, box("net:" + e.network)) === ms; })
+        .sort(function (e, f) { return pos["net:" + e.network].y - pos["net:" + f.network].y || (e.network < f.network ? -1 : 1); });
+      var port = sib.indexOf(edge);
+      var start = { x: a.x + (ns === "right" ? a.w : 0), y: a.y + a.h / 2 };
+      var end = { x: b.x + (ms === "right" ? b.w : 0), y: b.y + 22 + (port + 1) * (b.h - 44) / (sib.length + 1) };
+      var minX = Math.min(start.x, end.x), maxX = Math.max(start.x, end.x), channel;
+      if (ns === ms) {
+        channel = Math.max(a.x + a.w, b.x + b.w) + 36 + (netIdx[edge.network] || 0) * 16;
+      } else {
+        var peers = {};
+        g.edges.filter(ok).forEach(function (e) {
+          var n = box("net:" + e.network), m = box("vm:" + e.machine), s1 = side(n, m), s2 = side(m, n);
+          if (s1 === s2) return;
+          var x1 = n.x + (s1 === "right" ? n.w : 0), x2 = m.x + (s2 === "right" ? m.w : 0);
+          if (Math.abs(Math.min(x1, x2) - minX) < 1 && Math.abs(Math.max(x1, x2) - maxX) < 1) peers[e.network] = 1;
+        });
+        var corr = g.networks.filter(function (n) { return peers[n.id]; }).map(function (n) { return n.id; });
+        channel = minX + (maxX - minX) * (corr.indexOf(edge.network) + 1) / (corr.length + 1);
+      }
+      var branches = g.edges.filter(function (e) { return e.network === edge.network && pos["vm:" + e.machine] && side(a, box("vm:" + e.machine)) === ns; }).length;
+      return { machine: edge.machine, network: edge.network, start: start, end: end, channel: channel,
+        junction: branches > 1 ? { x: channel, y: start.y } : null,
+        path: "M " + start.x + " " + start.y + " H " + channel + " V " + end.y + " H " + end.x };
+    });
+  }
+
+  function topoGroups() {
+    var scope = nf("topscope").value || "all";
+    var gs = modules.map(function (p) { return { key: p.name, name: p.name, color: p.color }; });
+    if (machines.some(function (m) { return !m.module; })) gs.push({ key: "", name: "Sin proyecto", color: null });
+    if (scope !== "all") gs = gs.filter(function (g) { return g.key === (scope === "__none__" ? "" : scope); });
+    return gs;
+  }
+
+  function renderTopology() {
+    var board = nf("topoboard"); if (!board || topoBusy) return;
+    if (!topoData) { board.innerHTML = '<p class="muted">Leyendo redes y máquinas…</p>'; return; }
+    var tip = nf("toptype").value, q = (nf("topsearch").value || "").trim().toLowerCase();
+    var colors = topoColorMap();
+    var groups = topoGroups();
+    board.innerHTML = groups.length ? "" : '<div class="note"><b>Sin proyectos.</b><span>Crea un proyecto y asígnale máquinas para ver su esquema.</span></div>';
+    groups.forEach(function (g) {
+      var members = machines.filter(function (m) { return (m.module || "") === g.key; })
+        .sort(function (a, b) { return (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name); });
+      var shown = members.filter(function (m) {
+        return (tip === "all" || m.type === tip) && (!q || (m.name + " " + m.ip).toLowerCase().indexOf(q) >= 0);
+      });
+      var ids = {}; shown.forEach(function (m) { ids[m.id] = 1; });
+      var edges = topoData.edges.filter(function (e) { return ids[e.machine]; });
+      var netIds = {}; edges.forEach(function (e) { netIds[e.network] = 1; });
+      var graph = { machines: shown, networks: topoData.networks.filter(function (n) { return netIds[n.id]; }), edges: edges, members: members };
+      var sec = document.createElement("section");
+      sec.className = "card tsec";
+      board.appendChild(sec);
+      drawTopoSection(sec, g, graph, colors);
+    });
+  }
+
+  function drawTopoSection(sec, g, graph, colors) {
+    var key = g.key || "__none__";
+    var stt = topoState[key] = topoState[key] || { zoom: 1, pos: {}, inspected: "", fitted: false };
+    var lay = layoutTopo(graph);
+    var sig = graph.machines.map(function (m) { return m.id; }).join("|") + "#" + graph.edges.map(function (e) { return e.machine + ">" + e.network; }).join("|");
+    if (stt.sig !== sig) { stt.sig = sig; stt.pos = {}; stt.fitted = false; }
+    var P = function (k) { return stt.pos[k] || lay.pos[k]; };
+
+    sec.innerHTML =
+      '<div class="tsec-h"><div><h3>' + (g.key ? '<span class="pg-color" style="background:' + esc(g.color || "var(--ink-3)") + '"></span>' : "") + esc(g.name) + "</h3>" +
+      '<span class="sub">' + graph.machines.length + " máquinas · " + graph.networks.length + " redes · " + graph.edges.length + " conexiones</span></div>" +
+      '<div class="tsec-tools"><button class="tbtn sm" data-z="-">−</button><span class="tzoom"></span><button class="tbtn sm" data-z="+">+</button>' +
+      '<button class="tbtn sm" data-z="fit">Ajustar</button><button class="tbtn sm" data-z="reset">Restablecer</button></div></div>' +
+      (graph.machines.length
+        ? '<div class="tview"><div class="tsizer"><div class="tcanvas"><svg class="tlinks" aria-hidden="true"></svg></div></div></div><div class="tinspect" hidden></div>'
+        : '<div class="pg-empty" style="margin:14px">' + (graph.members.length ? "No hay máquinas que coincidan con los filtros." : "Este proyecto no tiene máquinas asignadas.") + "</div>");
+    if (!graph.machines.length) { sec.querySelector(".tsec-tools").hidden = true; return; }
+
+    var view = sec.querySelector(".tview"), sizer = sec.querySelector(".tsizer"), canvas = sec.querySelector(".tcanvas"), svgEl = sec.querySelector(".tlinks");
+    var highlight = "";
+    var nodes = {};
+    graph.networks.forEach(function (n) {
+      var outside = topoData.edges.some(function (e) { return e.network === n.id && !graph.members.some(function (m) { return m.id === e.machine; }); });
+      var el = document.createElement("button");
+      el.className = "tnode tnet"; el.setAttribute("data-k", "net:" + n.id);
+      el.style.width = TOPO.nw + "px"; el.style.height = TOPO.nh + "px"; el.style.borderTopColor = colors[n.id];
+      el.title = [n.name, n.kind, n.cidr].join(" · ");
+      el.innerHTML = '<strong><i style="background:' + colors[n.id] + '"></i>' + esc(n.name) + "</strong>" +
+        "<span>" + esc(BACKEND_LABEL[n.backend] || n.backend) + " · " + esc(n.kind) + "</span>" +
+        "<small>" + esc(n.cidr !== "—" ? n.cidr : (n.bridge || "Rango no disponible")) + (outside ? " · compartida" : "") + "</small>";
+      canvas.appendChild(el); nodes["net:" + n.id] = el;
+    });
+    graph.machines.forEach(function (m) {
+      var t = ty(m.type), s = st(m.state);
+      var nets = graph.networks.filter(function (n) { return graph.edges.some(function (e) { return e.machine === m.id && e.network === n.id; }); });
+      var el = document.createElement("button");
+      el.className = "tnode tvm"; el.setAttribute("data-k", "vm:" + m.id);
+      el.style.width = TOPO.mw + "px"; el.style.height = TOPO.mh + "px";
+      el.title = "Abrir ficha de " + m.name;
+      el.innerHTML = '<strong><span class="sdot ' + s[2] + '"></span>' + esc(m.name) + '<span class="badge ' + t[0] + '">' + t[1] + "</span></strong>" +
+        "<small>" + s[1] + " · " + esc(m.ip && m.ip !== "—" ? m.ip : "sin IP") + "</small>" +
+        '<span class="tmember">' + (nets.length ? nets.map(function (n) { return '<span><i style="background:' + colors[n.id] + '"></i>' + esc(n.name) + "</span>"; }).join("") : "Sin red identificada") + "</span>";
+      canvas.appendChild(el); nodes["vm:" + m.id] = el;
+    });
+
+    function size() {
+      var w = lay.width, h = lay.height;
+      Object.keys(nodes).forEach(function (k) {
+        var p = P(k), vm = k.indexOf("vm:") === 0;
+        w = Math.max(w, p.x + (vm ? TOPO.mw : TOPO.nw) + 48); h = Math.max(h, p.y + (vm ? TOPO.mh : TOPO.nh) + 40);
+      });
+      return { w: w, h: h };
+    }
+    function fitZoom(w) { return Math.max(0.5, Math.min(1, ((view.clientWidth || w) - 16) / w)); }
+    function draw() {
+      var pos = {}; Object.keys(nodes).forEach(function (k) { pos[k] = P(k); });
+      var routes = routeTopo(graph, pos), sz = size();
+      routes.forEach(function (r) { sz.w = Math.max(sz.w, r.channel + 24); });
+      canvas.style.width = sz.w + "px"; canvas.style.height = sz.h + "px";
+      canvas.style.transform = "scale(" + stt.zoom + ")";
+      sizer.style.width = sz.w * stt.zoom + "px"; sizer.style.height = sz.h * stt.zoom + "px";
+      svgEl.setAttribute("viewBox", "0 0 " + sz.w + " " + sz.h);
+      svgEl.setAttribute("width", sz.w); svgEl.setAttribute("height", sz.h);
+      Object.keys(nodes).forEach(function (k) { nodes[k].style.left = pos[k].x + "px"; nodes[k].style.top = pos[k].y + "px"; });
+      var focus = highlight || stt.inspected;
+      var rel = function (r) { return focus && ("vm:" + r.machine === focus || "net:" + r.network === focus); };
+      routes.sort(function (a, b) { return (rel(a) ? 1 : 0) - (rel(b) ? 1 : 0); });
+      svgEl.innerHTML = routes.map(function (r) {
+        var c = colors[r.network], faded = focus && !rel(r);
+        var dash = (graph.networks.filter(function (n) { return n.id === r.network; })[0] || {}).declared ? ' stroke-dasharray="6 4"' : "";
+        return '<g opacity="' + (faded ? 0.16 : 1) + '"><path class="thalo" d="' + r.path + '"/><path d="' + r.path + '" stroke="' + c + '" fill="none" stroke-width="2.2"' + dash + "/>" +
+          (r.junction ? '<circle cx="' + r.junction.x + '" cy="' + r.junction.y + '" r="3.5" fill="' + c + '"/>' : "") +
+          '<circle cx="' + r.start.x + '" cy="' + r.start.y + '" r="4" fill="' + c + '"/><circle cx="' + r.end.x + '" cy="' + r.end.y + '" r="4" fill="' + c + '"/></g>';
+      }).join("");
+      Object.keys(nodes).forEach(function (k) { nodes[k].classList.toggle("sel", k === "net:" + stt.inspected); });
+      sec.querySelector(".tzoom").textContent = Math.round(stt.zoom * 100) + " %";
+    }
+    function inspector() {
+      var box = sec.querySelector(".tinspect");
+      var n = graph.networks.filter(function (x) { return x.id === stt.inspected; })[0];
+      if (!n) { box.hidden = true; return; }
+      var con = graph.machines.filter(function (m) { return graph.edges.some(function (e) { return e.machine === m.id && e.network === n.id; }); })
+        .map(function (m) {
+          var e = graph.edges.filter(function (x) { return x.machine === m.id && x.network === n.id; })[0];
+          return esc(m.name) + (e.interfaces.length ? ' <span class="muted mono">(' + esc(e.interfaces.join(", ")) + ")</span>" : "");
+        }).join(" · ");
+      box.innerHTML = '<h4><i style="background:' + colors[n.id] + '"></i>' + esc(n.name) + "</h4>" +
+        '<dl class="nc-grid">' +
+        "<div><dt>Proveedor</dt><dd>" + esc(BACKEND_LABEL[n.backend] || n.backend) + " · " + esc(n.kind) + "</dd></div>" +
+        '<div><dt>Rango</dt><dd class="mono">' + esc(n.cidr) + "</dd></div>" +
+        '<div><dt>Gateway</dt><dd class="mono">' + esc(n.gateway) + "</dd></div>" +
+        '<div><dt>DHCP</dt><dd class="mono">' + esc(n.dhcp) + "</dd></div>" +
+        (n.bridge ? '<div><dt>Bridge</dt><dd class="mono">' + esc(n.bridge) + "</dd></div>" : "") +
+        "<div><dt>Estado</dt><dd>" + (n.declared ? "Declarada, sin datos" : n.active == null ? "Según el anfitrión" : n.active ? "Activa" : "Inactiva") + "</dd></div>" +
+        "</dl><p><b>Conectadas en este proyecto:</b> " + con + "</p>" +
+        (n.backend === "kvm" || n.backend === "docker" ? '<button class="tbtn sm" data-gonet="' + esc(n.backend + "|" + n.name) + '">Ver en Redes</button>' : "");
+      box.hidden = false;
+    }
+
+    // arrastrar tarjetas, desplazar el fondo, resaltar y abrir
+    var drag = null, pan = null;
+    canvas.addEventListener("pointerdown", function (e) {
+      var nd = e.target.closest(".tnode"); if (!nd || e.button !== 0) return;
+      var k = nd.getAttribute("data-k");
+      drag = { k: k, x: e.clientX, y: e.clientY, o: P(k), moved: false, el: nd };
+      nd.setPointerCapture(e.pointerId); e.stopPropagation();
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      var dx = (e.clientX - drag.x) / stt.zoom, dy = (e.clientY - drag.y) / stt.zoom;
+      if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; topoBusy = true; }
+      if (drag.moved) { stt.pos[drag.k] = { x: Math.max(8, drag.o.x + dx), y: Math.max(8, drag.o.y + dy) }; draw(); }
+    });
+    var endDrag = function (e) {
+      if (!drag) return;
+      var d = drag; drag = null; topoBusy = false;
+      if (d.el.hasPointerCapture(e.pointerId)) d.el.releasePointerCapture(e.pointerId);
+      if (d.moved) return;
+      if (d.k.indexOf("vm:") === 0) { openFicha(d.k.slice(3)); return; }
+      var id = d.k.slice(4);
+      stt.inspected = stt.inspected === id ? "" : id;
+      draw(); inspector();
+    };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", function () { drag = null; topoBusy = false; });
+    canvas.addEventListener("click", function (e) { if (e.target.closest(".tnode")) e.preventDefault(); });
+    canvas.addEventListener("mouseover", function (e) {
+      var nd = e.target.closest(".tnode"); var k = nd ? nd.getAttribute("data-k") : "";
+      if (k !== highlight && !drag) { highlight = k; draw(); }
+    });
+    canvas.addEventListener("mouseleave", function () { if (highlight) { highlight = ""; draw(); } });
+    view.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || e.target.closest(".tnode")) return;
+      pan = { x: e.clientX, y: e.clientY, l: view.scrollLeft, t: view.scrollTop }; view.setPointerCapture(e.pointerId); view.classList.add("panning");
+    });
+    view.addEventListener("pointermove", function (e) {
+      if (!pan) return; view.scrollLeft = pan.l + pan.x - e.clientX; view.scrollTop = pan.t + pan.y - e.clientY;
+    });
+    view.addEventListener("pointerup", function () { pan = null; view.classList.remove("panning"); });
+    sec.querySelector(".tsec-tools").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-z]"); if (!b) return;
+      var z = b.getAttribute("data-z"), sz = size();
+      if (z === "+") stt.zoom = Math.min(1.5, stt.zoom + 0.1);
+      else if (z === "-") stt.zoom = Math.max(0.35, stt.zoom - 0.1);
+      else if (z === "fit") stt.zoom = fitZoom(sz.w, sz.h);
+      else { stt.pos = {}; stt.zoom = fitZoom(lay.width, lay.height); }
+      draw();
+    });
+    sec.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-gonet]"); if (b) gotoNetwork(b.getAttribute("data-gonet"));
+    });
+
+    if (!stt.fitted) {
+      // el ancho del visor solo se conoce ya insertado en la página
+      requestAnimationFrame(function () { if (view.clientWidth) { var sz = size(); stt.zoom = fitZoom(sz.w, sz.h); stt.fitted = true; draw(); } });
+    }
+    draw(); inspector();
+  }
+
+  function wireTopology() {
+    nf("topsearch").addEventListener("input", renderTopology);
+    nf("toptype").addEventListener("change", renderTopology);
+    nf("topscope").addEventListener("change", function () {
+      if (nf("projscope").querySelector('option[value="' + CSS.escape(this.value) + '"]')) nf("projscope").value = this.value;
+      renderTopology();
+    });
+  }
+  function openTopology(scope) {
+    if (scope != null) nf("topscope").value = scope;
+    show("topologia");
+  }
+
   // ---- arranque --------------------------------------------------------
   async function init() {
     wireChips("tipofilter");
     document.getElementById("maqsearch").addEventListener("input", applyFilters);
     document.getElementById("estadosel").addEventListener("change", applyFilters);
-    document.getElementById("refresh").addEventListener("click", function () { loadMachines(); });
+    document.getElementById("refresh").addEventListener("click", function () {
+      loadMachines();
+      if (!nf("topoboard").closest("section").hidden) loadTopology();
+    });
 
     nf("netadd").addEventListener("click", openNetCreate);
     nf("netmodal-x").addEventListener("click", closeNetModal);
@@ -1654,6 +1983,7 @@
     nf("newvmmodal").addEventListener("click", function (e) { if (e.target.id === "newvmmodal") nf("newvmmodal").hidden = true; });
 
     wireProjects();
+    wireTopology();
     try { modules = await api("/api/projects"); } catch (e) { modules = []; }
     renderModuleChips();
     renderProjScope();

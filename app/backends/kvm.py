@@ -796,6 +796,37 @@ class KvmBackend(Backend):
             conn.close()
         return _parse_passwd(text)
 
+    def links(self) -> list[dict[str, Any]]:
+        conn = self._open(read_only=True)
+        try:
+            out: list[dict[str, Any]] = []
+            for dom in conn.listAllDomains():
+                try:
+                    root = ET.fromstring(dom.XMLDesc(0))
+                except Exception:
+                    continue
+                for i, iface in enumerate(root.findall("devices/interface")):
+                    src = iface.find("source")
+                    if src is None:
+                        continue
+                    target = iface.find("target")
+                    mac = iface.find("mac")
+                    label = (target.get("dev") if target is not None else None) or \
+                        (mac.get("address") if mac is not None else None) or f"NIC {i + 1}"
+                    if src.get("network"):
+                        kind, backend, name = "network", "kvm", src.get("network")
+                    elif src.get("bridge"):
+                        kind, backend, name = "bridge", "host", src.get("bridge")
+                    elif src.get("dev"):
+                        kind, backend, name = "host", "host", src.get("dev")
+                    else:
+                        continue
+                    out.append({"machine": f"kvm:{dom.name()}", "kind": kind, "backend": backend,
+                                "name": name, "iface": label})
+            return out
+        finally:
+            conn.close()
+
     def networks(self) -> list[dict[str, Any]]:
         conn = self._open(read_only=True)
         try:
@@ -847,7 +878,8 @@ class KvmBackend(Backend):
                     "cidr": cidr,
                     "gateway": gateway,
                     "dhcp": dhcp,
-                    "bridge": net.bridgeName() if net.isActive() else "",
+                    "bridge": net.bridgeName() if net.isActive() else (
+                        root.find("bridge").get("name", "") if root.find("bridge") is not None else ""),
                     "active": bool(net.isActive()),
                     "machines": members.get(net.name(), []),
                 })

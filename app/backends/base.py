@@ -107,6 +107,13 @@ class Backend:
     def networks(self) -> list[dict[str, Any]]:
         return []
 
+    def links(self) -> list[dict[str, Any]]:
+        """Interfaces configuradas de cada máquina (aunque esté apagada), para la
+        topología. Cada elemento: ``machine`` (id ``tipo:nombre``), ``kind``
+        (``network`` = red del backend, ``bridge`` = bridge del anfitrión,
+        ``host`` = interfaz física), ``backend``, ``name`` e ``iface`` (etiqueta)."""
+        return []
+
     def create_network(self, spec: dict[str, Any]) -> None:
         raise NotImplementedError
 

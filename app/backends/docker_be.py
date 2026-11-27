@@ -151,6 +151,17 @@ class DockerBackend(Backend):
             raise BackendError("No se pudo leer /etc/passwd en el contenedor")
         return _parse_passwd(out.decode("utf-8", "replace"))
 
+    def links(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for c in self._c().containers.list(all=True):
+            nets = (c.attrs.get("NetworkSettings", {}) or {}).get("Networks") or {}
+            names = list(nets) or [c.attrs.get("HostConfig", {}).get("NetworkMode") or ""]
+            for net in names:
+                if net:
+                    out.append({"machine": f"docker:{c.name}", "kind": "network", "backend": "docker",
+                                "name": net, "iface": (nets.get(net) or {}).get("IPAddress") or ""})
+        return out
+
     def networks(self) -> list[dict[str, Any]]:
         nets = []
         for n in self._c().networks.list():

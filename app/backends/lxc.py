@@ -100,6 +100,26 @@ class LxcBackend(Backend):
     def console_command(self, name: str) -> list[str]:
         return self._argv("lxc-attach", "-n", name)
 
+    def links(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        names = [n.strip() for n in self._run("lxc-ls", "-1").splitlines() if n.strip()]
+        for name in names:
+            keys: list[str] = []
+            for i in range(4):
+                keys += ["-c", f"lxc.net.{i}.link", "-c", f"lxc.net.{i}.name"]
+            raw = self._run("lxc-info", "-n", name, *keys, check=False)
+            conf: dict[str, str] = {}
+            for line in raw.splitlines():
+                if " = " in line:
+                    k, _, v = line.partition(" = ")
+                    conf[k.strip()] = v.strip()
+            for i in range(4):
+                link = conf.get(f"lxc.net.{i}.link")
+                if link:
+                    out.append({"machine": f"lxc:{name}", "kind": "bridge", "backend": "host", "name": link,
+                                "iface": conf.get(f"lxc.net.{i}.name") or f"eth{i}"})
+        return out
+
     def users(self, name: str) -> list[dict[str, str]]:
         out = self._run("lxc-attach", "-n", name, "--", "cat", "/etc/passwd", check=False)
         users = []
