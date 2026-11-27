@@ -30,6 +30,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       <span class="t">Máquinas</span><span class="count" id="navcount"></span>
     </button>
+    <button class="nav" data-view="proyectos">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+      <span class="t">Proyectos</span><span class="count" id="navprojcount"></span>
+    </button>
     <button class="nav" data-view="redes">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4m0 0l-5.5 5m5.5-5l5.5 5"/></svg>
       <span class="t">Redes</span>
@@ -81,17 +85,57 @@
           <button class="chip" data-k="lxc">LXC</button>
         </div>
         <div class="filters" id="modulofilter">
-          <span class="flabel">Módulo</span>
+          <span class="flabel">Proyecto</span>
           <button class="chip" data-k="all" aria-pressed="true">Todos</button>
         </div>
       </div>
       <div class="tablewrap">
         <table style="min-width:960px">
-          <thead><tr><th>Máquina</th><th>Tipo</th><th>CPU</th><th>RAM</th><th>IP</th><th>Descripción</th><th>Módulo</th><th style="text-align:right">Acciones</th></tr></thead>
+          <thead><tr><th>Máquina</th><th>Tipo</th><th>CPU</th><th>RAM</th><th>IP</th><th>Descripción</th><th>Proyecto</th><th style="text-align:right">Acciones</th></tr></thead>
           <tbody id="mrows"></tbody>
         </table>
       </div>
       <div class="note" id="maqempty" hidden><b>Sin resultados.</b><span>Ninguna máquina coincide con la búsqueda o los filtros.</span></div>
+    </section>
+
+    <!-- PROYECTOS -->
+    <section class="view" data-view="proyectos" hidden>
+      <div class="viewhead"><h2 id="projtitle">Proyectos</h2><span class="sub">Tus prácticas, sus máquinas y su estado, de un vistazo.</span></div>
+      <div class="maqctrls">
+        <label class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input id="projsearch" type="search" placeholder="Buscar máquina, proyecto o IP…" autocomplete="off">
+        </label>
+        <div class="filters">
+          <span class="flabel">Proyecto</span>
+          <select class="statesel" id="projscope"></select>
+        </div>
+        <div class="filters">
+          <span class="flabel">Estado</span>
+          <select class="statesel" id="projstate">
+            <option value="all">Cualquier estado</option>
+            <option value="run">Encendidas</option>
+            <option value="stop">Apagadas</option>
+            <option value="pause">Pausadas</option>
+          </select>
+        </div>
+        <div class="filters" id="projtype">
+          <span class="flabel">Tipo</span>
+          <button class="chip" data-k="all" aria-pressed="true">Todos</button>
+          <button class="chip" data-k="kvm">KVM</button>
+          <button class="chip" data-k="docker">Docker</button>
+          <button class="chip" data-k="lxc">LXC</button>
+        </div>
+        <div class="filters" id="projgroup">
+          <span class="flabel">Agrupar</span>
+          <button class="chip" data-k="project" aria-pressed="true">Por proyecto</button>
+          <button class="chip" data-k="type">Por tipo</button>
+        </div>
+        <span class="spacer"></span>
+        <button class="tbtn" id="projnew"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M12 10v6M9 13h6"/></svg>Nuevo proyecto</button>
+      </div>
+      <div class="pboard" id="pboard"></div>
+      <div class="note pnote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span id="pnote-text">Arrastra las máquinas para ordenarlas o cambiarlas de proyecto. El orden es el de encendido (y el inverso al apagar). Los proyectos organizan máquinas; no crean aislamiento de red ni de permisos.</span></div>
     </section>
 
     <!-- FICHA -->
@@ -244,6 +288,56 @@
     <div class="sheet-f">
       <button class="tbtn" id="diskaddmodal-cancel">Cancelar</button>
       <button class="tbtn primary" id="diskaddmodal-save">Añadir</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de proyecto (crear / editar / borrar) -->
+<div class="modal" id="projmodal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Proyecto">
+    <div class="sheet-h">
+      <h3 id="projmodal-title">Nuevo proyecto</h3>
+      <button class="iact x" id="projmodal-x" aria-label="Cerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="sheet-b">
+      <div class="field-row">
+        <div class="field" style="flex:3"><label>Nombre</label><input id="f-pname" type="text" maxlength="100" autocomplete="off" placeholder="p. ej. SRI · Práctica HTTP"></div>
+        <div class="field" style="flex:1"><label>Color</label><input id="f-pcolor" type="color" value="#3b6ef5"></div>
+      </div>
+      <div class="field"><label>Descripción</label><input id="f-pdesc" type="text" maxlength="400" autocomplete="off" placeholder="Para qué sirve este proyecto"></div>
+      <div class="field"><label>Notas (Markdown)</label><textarea id="f-pnotes" rows="5" placeholder="IPs, credenciales de prueba, pasos pendientes…"></textarea></div>
+      <div id="projmodal-del" hidden>
+        <div class="sheet-sep"></div>
+        <p class="muted">Borrar el proyecto <b>no borra ninguna máquina</b>: las que tenga pasan a «Sin proyecto». Escribe el nombre para confirmar.</p>
+        <div class="field-row">
+          <div class="field" style="flex:3"><input id="f-pconfirm" type="text" autocomplete="off"></div>
+          <button class="tbtn danger" id="projmodal-delete" disabled>Borrar proyecto</button>
+        </div>
+      </div>
+      <p class="errline" id="projmodal-err" hidden></p>
+    </div>
+    <div class="sheet-f">
+      <button class="tbtn" id="projmodal-cancel">Cancelar</button>
+      <button class="tbtn primary" id="projmodal-save">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de encender/apagar proyecto -->
+<div class="modal" id="powermodal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Encender o apagar proyecto">
+    <div class="sheet-h">
+      <h3 id="powermodal-title">Encender proyecto</h3>
+      <button class="iact x" id="powermodal-x" aria-label="Cerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="sheet-b">
+      <p class="muted" id="powermodal-intro"></p>
+      <ol class="plist" id="powermodal-list"></ol>
+      <p class="errline" id="powermodal-err" hidden></p>
+    </div>
+    <div class="sheet-f">
+      <button class="tbtn" id="powermodal-cancel">Cancelar</button>
+      <button class="tbtn primary" id="powermodal-go">Encender</button>
     </div>
   </div>
 </div>

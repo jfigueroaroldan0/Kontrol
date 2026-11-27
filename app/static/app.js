@@ -82,8 +82,8 @@
   var pendingOff = {};         // ids de máquinas que hemos mandado apagar (aún en marcha)
 
   // ---- navegación entre vistas ----------------------------------------
-  var VIEWS = ["maquinas", "ficha", "redes", "consola"];
-  var TITLES = { maquinas: "Máquinas", ficha: "Ficha de máquina", redes: "Redes", consola: "Consola" };
+  var VIEWS = ["maquinas", "proyectos", "ficha", "redes", "consola"];
+  var TITLES = { maquinas: "Máquinas", proyectos: "Proyectos", ficha: "Ficha de máquina", redes: "Redes", consola: "Consola" };
   function show(v) {
     if (VIEWS.indexOf(v) < 0) v = "maquinas";
     document.querySelectorAll("section.view").forEach(function (s) {
@@ -95,6 +95,7 @@
     var t = document.getElementById("viewtitle");
     if (TITLES[v]) t.textContent = TITLES[v];
     try { location.hash = v; } catch (e) {}
+    if (v === "proyectos") renderProjects();
     if (v === "redes") loadNetworks();
     if (v === "consola") fillConsoleSelect();
     window.scrollTo(0, 0);
@@ -109,8 +110,8 @@
   // ---- máquinas: carga y render ---------------------------------------
   function moduleSelect(current) {
     var opts = modules.map(function (m) { return m.name; });
-    var html = '<select class="modsel" aria-label="Módulo">';
-    html += '<option value=""' + (!current ? " selected" : "") + ">— sin módulo —</option>";
+    var html = '<select class="modsel" aria-label="Proyecto">';
+    html += '<option value=""' + (!current ? " selected" : "") + ">— sin proyecto —</option>";
     opts.forEach(function (name) {
       html += "<option" + (name === current ? " selected" : "") + ">" + esc(name) + "</option>";
     });
@@ -186,11 +187,11 @@
 
   function renderModuleChips() {
     var wrap = document.getElementById("modulofilter");
-    var html = '<span class="flabel">Módulo</span><button class="chip" data-k="all" aria-pressed="true">Todos</button>';
+    var html = '<span class="flabel">Proyecto</span><button class="chip" data-k="all" aria-pressed="true">Todos</button>';
     modules.forEach(function (m) {
       html += '<button class="chip" data-k="' + esc(m.name) + '">' + esc(m.name) + "</button>";
     });
-    html += '<button class="chip" data-k="__none__">Sin módulo</button>';
+    html += '<button class="chip" data-k="__none__">Sin proyecto</button>';
     wrap.innerHTML = html;
   }
 
@@ -200,6 +201,7 @@
       machines = results[0] || [];
       renderCounts(results[1]);
       renderRows();
+      renderProjects();
     } catch (e) {
       toast("No se pudieron cargar las máquinas: " + e.message, "err");
     }
@@ -258,7 +260,8 @@
       });
       var m = machines.filter(function (x) { return x.id === id; })[0];
       if (m) m.module = value;
-      toast("Módulo actualizado", "ok");
+      toast("Proyecto actualizado", "ok");
+      renderProjects();
       applyFilters();
     } catch (e) {
       toast("Error: " + e.message, "err");
@@ -1301,6 +1304,310 @@
     handle.addEventListener("pointercancel", endDrag);
   })();
 
+  // ---- proyectos -------------------------------------------------------
+  var projDrag = null;          // id de la máquina que se está arrastrando
+  var projEditing = null;       // nombre del proyecto en edición (null = nuevo)
+  var powerCtx = null;          // {project, action, job}
+  var projJobs = {};            // último trabajo por proyecto
+
+  function projColor(name) {
+    var p = modules.filter(function (m) { return m.name === name; })[0];
+    return (p && p.color) || "var(--ink-3)";
+  }
+  function specs(m) {
+    var real = function (v) { return v != null && v !== "" && v !== "—"; };
+    var parts = [];
+    if (real(m.vcpus)) parts.push(/^\d+$/.test(String(m.vcpus)) ? m.vcpus + " vCPU" : "CPU " + m.vcpus);
+    if (real(m.memory)) parts.push("RAM " + m.memory);
+    return parts.length ? esc(parts.join(" · ")) : "Sin límites configurados";
+  }
+  function ipOf(m) { return m.ip && m.ip !== "—" ? m.ip : (m.state === "run" ? "IP no disponible" : "Sin IP (apagada)"); }
+
+  function renderProjScope() {
+    var sel = nf("projscope"); var cur = sel.value || "all";
+    var html = '<option value="all">Todos los proyectos</option>';
+    modules.forEach(function (m) { html += '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>"; });
+    html += '<option value="__none__">Sin proyecto</option>';
+    sel.innerHTML = html;
+    sel.value = (cur === "all" || cur === "__none__" || modules.some(function (m) { return m.name === cur; })) ? cur : "all";
+    nf("navprojcount").textContent = modules.length || "";
+  }
+
+  function projCard(m) {
+    var t = ty(m.type), s = st(m.state);
+    return '<div class="pslot" data-id="' + esc(m.id) + '">' +
+      '<button class="pcard" draggable="' + (activeChip("projgroup") === "project") + '" data-id="' + esc(m.id) + '">' +
+      '<span class="pc-top"><span class="sdot ' + s[2] + '" title="' + s[1] + '"></span><span class="pc-name">' + esc(m.name) + "</span>" +
+      '<span class="badge ' + t[0] + '">' + t[1] + "</span></span>" +
+      '<span class="pc-specs"><span>' + specs(m) + '</span><span class="pc-state ' + s[2] + '">' + s[1] + "</span></span>" +
+      '<span class="pc-ip mono">' + esc(ipOf(m)) + "</span>" +
+      "</button></div>";
+  }
+
+  function projHeadActions(name, rows) {
+    var job = projJobs[name];
+    var busy = job && job.state === "running";
+    var none = !rows.length;
+    var html = '<div class="pg-acts">';
+    html += '<button class="tbtn sm" data-pact="start" ' + (busy || none ? "disabled" : "") + ">" + svg(ICON.play) + "Encender</button>";
+    html += '<button class="tbtn sm" data-pact="stop" ' + (busy || none ? "disabled" : "") + ">" + svg(ICON.power) + "Apagar</button>";
+    if (job) html += '<button class="tbtn sm" data-pact="job">' + (busy ? "Ver progreso" : "Ver resultado") + "</button>";
+    html += '<button class="iact" title="Editar proyecto" data-pact="edit">' + svg(ICON.edit) + "</button>";
+    return html + "</div>";
+  }
+
+  function renderProjects() {
+    var board = nf("pboard"); if (!board) return;
+    var q = (nf("projsearch").value || "").trim().toLowerCase();
+    var scope = nf("projscope").value || "all";
+    var est = nf("projstate").value;
+    var tip = activeChip("projtype");
+    var group = activeChip("projgroup");
+    var rows = machines.filter(function (m) {
+      var hay = [m.name, m.ip, m.description, m.module, (m.tags || []).join(" ")].join(" ").toLowerCase();
+      return (!q || hay.indexOf(q) >= 0) && (est === "all" || m.state === est) && (tip === "all" || m.type === tip) &&
+        (scope === "all" || (scope === "__none__" ? !m.module : m.module === scope));
+    });
+    var groups;
+    if (group === "project") {
+      groups = modules.map(function (p) { return { key: p.name, name: p.name, color: p.color, desc: p.description }; });
+      groups.push({ key: "", name: "Sin proyecto", color: null, desc: "" });
+      if (scope !== "all") groups = groups.filter(function (g) { return g.key === (scope === "__none__" ? "" : scope); });
+    } else {
+      groups = ["kvm", "docker", "lxc"].map(function (k) { return { key: k, name: ty(k)[1], color: null, desc: "" }; });
+    }
+    nf("projtitle").textContent = scope === "all" ? "Proyectos" : (scope === "__none__" ? "Sin proyecto" : scope);
+    board.innerHTML = groups.map(function (g) {
+      var list = rows.filter(function (m) { return group === "project" ? (m.module || "") === g.key : m.type === g.key; });
+      if (group === "project") list.sort(function (a, b) { return (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name); });
+      var on = list.filter(function (m) { return m.state === "run"; }).length;
+      var isProj = group === "project" && g.key;
+      var all = isProj ? machines.filter(function (m) { return m.module === g.key; }) : list;
+      return '<section class="pgroup' + (group === "project" && !g.key ? " pg-none" : "") + '" data-group="' + esc(g.key) + '">' +
+        '<div class="pg-head">' +
+        '<div class="pg-title">' + (isProj ? '<span class="pg-color" style="background:' + esc(g.color || "var(--ink-3)") + '"></span>' : "") +
+        "<strong>" + esc(g.name) + "</strong>" + (g.desc ? '<span class="pg-desc">' + esc(g.desc) + "</span>" : "") + "</div>" +
+        '<div class="pg-count">' + on + " de " + list.length + " encendidas</div>" +
+        (isProj ? projHeadActions(g.key, all) : "") +
+        "</div>" +
+        '<div class="pg-frame">' + list.map(projCard).join("") +
+        (!list.length ? '<div class="pg-empty">' + (group === "project" ? "Arrastra máquinas aquí" : "Sin máquinas") + "</div>" : "") +
+        "</div></section>";
+    }).join("");
+  }
+
+  // arrastrar y soltar: mover entre proyectos y reordenar
+  function clearDropMarks() {
+    nf("pboard").querySelectorAll(".drop-over,.ins-before,.ins-after,.dragging").forEach(function (el) {
+      el.classList.remove("drop-over", "ins-before", "ins-after", "dragging");
+    });
+  }
+  async function moveMachine(id, project, beforeId, after) {
+    if (beforeId === id) return;
+    var m = machines.filter(function (x) { return x.id === id; })[0];
+    try {
+      var res = await api("/api/machines/" + encodeURIComponent(id) + "/project-position", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: project || null, before_id: beforeId || null, after: !!after }),
+      });
+      if (m) m.module = project || null;
+      (res.order || []).forEach(function (mid, i) {
+        var x = machines.filter(function (y) { return y.id === mid; })[0]; if (x) x.position = i;
+      });
+      renderProjects(); renderRows();
+    } catch (e) { toast("No se pudo mover: " + e.message, "err"); }
+  }
+  function wireBoard() {
+    var board = nf("pboard");
+    board.addEventListener("dragstart", function (e) {
+      var c = e.target.closest(".pcard"); if (!c) return;
+      projDrag = c.getAttribute("data-id");
+      e.dataTransfer.setData("text/plain", projDrag); e.dataTransfer.effectAllowed = "move";
+      c.classList.add("dragging");
+    });
+    board.addEventListener("dragend", function () { projDrag = null; clearDropMarks(); });
+    board.addEventListener("dragover", function (e) {
+      if (!projDrag || activeChip("projgroup") !== "project") return;
+      var g = e.target.closest(".pgroup"); if (!g) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = "move";
+      board.querySelectorAll(".drop-over,.ins-before,.ins-after").forEach(function (el) { el.classList.remove("drop-over", "ins-before", "ins-after"); });
+      g.classList.add("drop-over");
+      var slot = e.target.closest(".pslot");
+      if (slot && slot.getAttribute("data-id") !== projDrag) {
+        var r = slot.getBoundingClientRect();
+        slot.classList.add(e.clientY > r.top + r.height / 2 ? "ins-after" : "ins-before");
+      }
+    });
+    board.addEventListener("dragleave", function (e) {
+      var g = e.target.closest(".pgroup");
+      if (g && !g.contains(e.relatedTarget)) g.classList.remove("drop-over");
+    });
+    board.addEventListener("drop", function (e) {
+      if (!projDrag) return;
+      var g = e.target.closest(".pgroup"); if (!g) return;
+      e.preventDefault();
+      var id = projDrag, slot = e.target.closest(".pslot"), before = null, after = false;
+      if (slot) { var r = slot.getBoundingClientRect(); before = slot.getAttribute("data-id"); after = e.clientY > r.top + r.height / 2; }
+      projDrag = null; clearDropMarks();
+      moveMachine(id, g.getAttribute("data-group"), before, after);
+    });
+    board.addEventListener("click", function (e) {
+      var act = e.target.closest("[data-pact]");
+      if (act) {
+        var name = act.closest(".pgroup").getAttribute("data-group");
+        var a = act.getAttribute("data-pact");
+        if (a === "edit") openProjModal(name);
+        else if (a === "job") openPower(name, projJobs[name].action, projJobs[name]);
+        else openPower(name, a, null);
+        return;
+      }
+      var c = e.target.closest(".pcard");
+      if (c) openFicha(c.getAttribute("data-id"));
+    });
+  }
+
+  // crear / editar / borrar proyecto
+  function openProjModal(name) {
+    projEditing = name || null;
+    var p = name ? modules.filter(function (m) { return m.name === name; })[0] : null;
+    nf("projmodal-title").textContent = p ? "Editar proyecto" : "Nuevo proyecto";
+    nf("f-pname").value = p ? p.name : "";
+    nf("f-pcolor").value = (p && /^#[0-9a-f]{6}$/i.test(p.color || "")) ? p.color : "#3b6ef5";
+    nf("f-pdesc").value = p ? p.description : "";
+    nf("f-pnotes").value = p ? p.notes : "";
+    nf("f-pconfirm").value = ""; nf("projmodal-delete").disabled = true;
+    nf("projmodal-del").hidden = !p;
+    nf("projmodal-err").hidden = true;
+    nf("projmodal").hidden = false;
+    nf("f-pname").focus();
+  }
+  async function reloadProjects() {
+    try { modules = await api("/api/projects"); } catch (e) { modules = []; }
+    renderModuleChips(); renderProjScope();
+  }
+  async function saveProject() {
+    var body = { name: nf("f-pname").value.trim(), color: nf("f-pcolor").value, description: nf("f-pdesc").value, notes: nf("f-pnotes").value };
+    try {
+      if (projEditing) {
+        await api("/api/projects/" + encodeURIComponent(projEditing), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        if (projJobs[projEditing] && body.name !== projEditing) { projJobs[body.name] = projJobs[projEditing]; delete projJobs[projEditing]; }
+      } else {
+        await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      }
+      nf("projmodal").hidden = true;
+      toast(projEditing ? "Proyecto guardado" : "Proyecto creado", "ok");
+      await reloadProjects(); await loadMachines();
+    } catch (e) { nf("projmodal-err").textContent = e.message; nf("projmodal-err").hidden = false; }
+  }
+  async function deleteProject() {
+    var name = projEditing;
+    try {
+      var r = await api("/api/projects/" + encodeURIComponent(name), { method: "DELETE" });
+      nf("projmodal").hidden = true;
+      toast("Proyecto borrado · " + r.machines_unassigned + " máquina(s) pasan a «Sin proyecto»", "ok");
+      if (nf("projscope").value === name) nf("projscope").value = "all";
+      delete projJobs[name];
+      await reloadProjects(); await loadMachines();
+    } catch (e) { nf("projmodal-err").textContent = e.message; nf("projmodal-err").hidden = false; }
+  }
+
+  // encender / apagar proyecto entero (en orden; al apagar, orden inverso)
+  var JOBST = { queued: ["en cola", "s-unknown"], running: ["en curso…", "s-pause"], done: ["hecho", "s-run"], skipped: ["sin cambios", "s-unknown"], failed: ["error", "s-crit"] };
+  function renderPower() {
+    var c = powerCtx, start = c.action === "start";
+    nf("powermodal-title").textContent = (start ? "Encender" : "Apagar") + " proyecto · " + c.project;
+    var items;
+    if (c.job) {
+      items = c.job.results.map(function (r) {
+        var js = JOBST[r.state] || JOBST.queued;
+        return '<li><span class="sdot ' + js[1] + '"></span><b>' + esc(r.name) + '</b> <span class="badge ' + ty(r.type)[0] + '">' + ty(r.type)[1] + "</span>" +
+          '<span class="pl-st">' + js[0] + (r.reason ? " · " + esc(r.reason) : "") + "</span></li>";
+      }).join("");
+      var run = c.job.state === "running";
+      nf("powermodal-intro").textContent = run ? "Operación en curso. Puedes cerrar esta ventana: seguirá en segundo plano." :
+        (c.job.error || "Operación terminada.");
+      nf("powermodal-go").hidden = true;
+      nf("powermodal-cancel").textContent = "Cerrar";
+    } else {
+      var rows = machines.filter(function (m) { return m.module === c.project; })
+        .sort(function (a, b) { return (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name); });
+      if (!start) rows.reverse();
+      items = rows.map(function (m) {
+        var s = st(m.state), same = (start && m.state === "run") || (!start && m.state === "stop");
+        return '<li><span class="sdot ' + s[2] + '"></span><b>' + esc(m.name) + '</b> <span class="badge ' + ty(m.type)[0] + '">' + ty(m.type)[1] + "</span>" +
+          '<span class="pl-st">' + s[1] + (same ? " · se omite" : "") + "</span></li>";
+      }).join("");
+      nf("powermodal-intro").textContent = start
+        ? "Se encenderán en este orden, esperando a que cada una arranque antes de pasar a la siguiente."
+        : "Se apagarán en orden inverso (primero la última), esperando a que cada una se apague.";
+      nf("powermodal-go").hidden = false;
+      nf("powermodal-go").disabled = false;
+      nf("powermodal-go").textContent = start ? "Encender proyecto" : "Apagar proyecto";
+      nf("powermodal-cancel").textContent = "Cancelar";
+    }
+    nf("powermodal-list").innerHTML = items;
+  }
+  function openPower(project, action, job) {
+    powerCtx = { project: project, action: action, job: job };
+    nf("powermodal-err").hidden = true;
+    renderPower();
+    nf("powermodal").hidden = false;
+    if (job && job.state === "running") pollJob(job.id);
+  }
+  async function pollJob(id) {
+    try {
+      var job = await api("/api/jobs/" + id);
+      projJobs[job.project] = job;
+      if (powerCtx && powerCtx.job && powerCtx.job.id === id && !nf("powermodal").hidden) { powerCtx.job = job; renderPower(); }
+      if (job.state === "running") { setTimeout(function () { pollJob(id); }, 1500); return; }
+      toast((job.action === "start" ? "Proyecto encendido: " : "Proyecto apagado: ") + job.project + (job.error ? " · " + job.error : ""), job.error ? "err" : "ok");
+      loadMachines();
+    } catch (e) { /* el servidor se reinició: el trabajo se pierde */ }
+    renderProjects();
+  }
+  async function goPower() {
+    var c = powerCtx;
+    nf("powermodal-go").disabled = true;
+    try {
+      var job = await api("/api/projects/" + encodeURIComponent(c.project) + "/actions", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: c.action, confirmed: true }),
+      });
+      projJobs[c.project] = job; c.job = job;
+      renderPower(); renderProjects();
+      pollJob(job.id);
+    } catch (e) {
+      nf("powermodal-go").disabled = false;
+      nf("powermodal-err").textContent = e.message; nf("powermodal-err").hidden = false;
+    }
+  }
+
+  function wireProjects() {
+    nf("projsearch").addEventListener("input", renderProjects);
+    nf("projscope").addEventListener("change", renderProjects);
+    nf("projstate").addEventListener("change", renderProjects);
+    ["projtype", "projgroup"].forEach(function (id) {
+      nf(id).addEventListener("click", function (e) {
+        var b = e.target.closest("button"); if (!b) return;
+        this.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+        nf("pnote-text").parentNode.hidden = activeChip("projgroup") !== "project";
+        renderProjects();
+      });
+    });
+    wireBoard();
+    nf("projnew").addEventListener("click", function () { openProjModal(null); });
+    nf("projmodal-x").addEventListener("click", function () { nf("projmodal").hidden = true; });
+    nf("projmodal-cancel").addEventListener("click", function () { nf("projmodal").hidden = true; });
+    nf("projmodal-save").addEventListener("click", saveProject);
+    nf("f-pname").addEventListener("keydown", function (e) { if (e.key === "Enter") saveProject(); });
+    nf("f-pconfirm").addEventListener("input", function () { nf("projmodal-delete").disabled = this.value !== projEditing; });
+    nf("projmodal-delete").addEventListener("click", deleteProject);
+    nf("projmodal").addEventListener("click", function (e) { if (e.target.id === "projmodal") nf("projmodal").hidden = true; });
+    nf("powermodal-x").addEventListener("click", function () { nf("powermodal").hidden = true; });
+    nf("powermodal-cancel").addEventListener("click", function () { nf("powermodal").hidden = true; });
+    nf("powermodal-go").addEventListener("click", goPower);
+    nf("powermodal").addEventListener("click", function (e) { if (e.target.id === "powermodal") nf("powermodal").hidden = true; });
+  }
+
   // ---- arranque --------------------------------------------------------
   async function init() {
     wireChips("tipofilter");
@@ -1346,8 +1653,10 @@
     nf("newvmmodal-save").addEventListener("click", saveNewVm);
     nf("newvmmodal").addEventListener("click", function (e) { if (e.target.id === "newvmmodal") nf("newvmmodal").hidden = true; });
 
-    try { modules = await api("/api/modules"); } catch (e) { modules = []; }
+    wireProjects();
+    try { modules = await api("/api/projects"); } catch (e) { modules = []; }
     renderModuleChips();
+    renderProjScope();
     wireChips("modulofilter");
     await loadMachines();
 

@@ -2,11 +2,11 @@
 
 # Nexora
 
-**Un único panel web para gestionar máquinas KVM/QEMU, contenedores Docker y LXC, clasificadas por módulo del grado.**
+**Un único panel web para gestionar máquinas KVM/QEMU, contenedores Docker y LXC, agrupadas por proyecto.**
 
 </div>
 
-Nexora reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, los contenedores **Docker** y los contenedores **LXC clásico** de un anfitrión, con métricas del host, consola web, gestión de redes y un sistema propio de **etiquetas por módulo/asignatura**. Pensado para laboratorios docentes: ejecuta en local y se ata por defecto a `127.0.0.1`.
+Nexora reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, los contenedores **Docker** y los contenedores **LXC clásico** de un anfitrión, con métricas del host, consola web, gestión de redes y **proyectos** que agrupan máquinas de los tres tipos. Pensado para laboratorios docentes: ejecuta en local y se ata por defecto a `127.0.0.1`.
 
 ![estado](https://img.shields.io/badge/estado-v0.1-blue) ![licencia](https://img.shields.io/badge/licencia-MIT-green)
 
@@ -17,9 +17,9 @@ Nexora reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, l
 | Área | Qué hace |
 |------|----------|
 | **Inventario unificado** | Lista en vivo de KVM + Docker + LXC con tipo, CPU, RAM, IP, estado y descripción |
-| **Buscador y filtros** | Por nombre, IP, etiqueta o descripción; y por estado, tipo y módulo |
+| **Buscador y filtros** | Por nombre, IP, etiqueta o descripción; y por estado, tipo y proyecto |
 | **Ciclo de vida** | Arrancar, apagar, reiniciar, forzar apagado, pausar y reanudar |
-| **Módulos/asignaturas** | Etiqueta cada máquina con un módulo (desplegable por fila), persistido en SQLite |
+| **Proyectos** | Vista de tablero por proyecto: crear/editar/borrar proyectos (nombre, color, descripción, notas), arrastrar máquinas entre proyectos y ordenarlas, agrupar por proyecto o por tipo, y **encender/apagar el proyecto entero** en orden (al apagar, en orden inverso) con progreso por máquina. Borrar un proyecto no borra máquinas. Persistido en SQLite |
 | **Métricas del host** | CPU, RAM y disco del anfitrión (psutil) |
 | **Ficha de máquina** | Características, discos, interfaces y usuarios `/etc/passwd` (vía guest-agent / exec / lxc-attach) |
 | **Redes** | Redes de libvirt y Docker con modo, CIDR, puerta de enlace, DHCP y máquinas conectadas |
@@ -27,7 +27,7 @@ Nexora reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, l
 
 ### Pendiente (próximas iteraciones)
 
-Crear máquinas (KVM desde ISO/clonar/qcow2+cloud-init, LXC desde `lxc-download`, Docker con puertos/volúmenes), snapshots, añadir/ampliar/quitar discos, cambiar IPs e interfaces desde la UI, pantalla gráfica con **virt-viewer** (fichero `.vv`) y exportación de un módulo a Markdown. La estructura ya está preparada para añadirlas.
+Crear máquinas (KVM desde ISO/clonar/qcow2+cloud-init, LXC desde `lxc-download`, Docker con puertos/volúmenes), snapshots, añadir/ampliar/quitar discos, cambiar IPs e interfaces desde la UI, pantalla gráfica con **virt-viewer** (fichero `.vv`), topología por proyecto y exportación de un proyecto a Markdown. La estructura ya está preparada para añadirlas.
 
 ---
 
@@ -42,12 +42,12 @@ Navegador  ──HTTP/WebSocket──►  FastAPI (app/main.py)
             (libvirt)         (docker SDK)       (lxc-* + sudo)
                  │                 │                 │
             qemu:///system    /var/run/docker   /var/lib/lxc
-                 └──────── manager + SQLite (módulos/notas/etiquetas) ────────┘
+                 └──────── manager + SQLite (proyectos/notas/etiquetas) ────────┘
 ```
 
 - **Backend:** Python + FastAPI, un proceso. Métricas con `psutil`.
 - **Frontend:** HTML/CSS/JS sin framework ni build, servido por el propio FastAPI. Terminal con [xterm.js].
-- **Persistencia:** SQLite (`~/.local/share/nexora/nexora.db`) solo para los metadatos propios (módulo, descripción, notas, etiquetas). El estado real vive en cada backend.
+- **Persistencia:** SQLite (`~/.local/share/nexora/nexora.db`) solo para los metadatos propios (proyecto y orden, descripción, notas, etiquetas). El estado real vive en cada backend.
 
 ---
 
@@ -142,10 +142,16 @@ Instala la entrada `.desktop` y el icono en `~/.local/share`. Después busca **N
 | GET | `/api/machines` | Inventario unificado |
 | GET | `/api/machines/{id}` | Ficha de una máquina (`id` = `tipo:nombre`) |
 | POST | `/api/machines/{id}/action` | `{ "op": "start\|stop\|reboot\|forceoff\|pause\|resume" }` |
-| PATCH | `/api/machines/{id}` | Actualiza módulo/descripción/notas/etiquetas |
+| PATCH | `/api/machines/{id}` | Actualiza proyecto (`module`)/descripción/notas/etiquetas |
 | GET | `/api/machines/{id}/users` | Usuarios `/etc/passwd` de dentro de la máquina |
 | GET | `/api/networks` | Redes de todos los backends |
-| GET | `/api/modules` | Módulos definidos |
+| GET | `/api/projects` | Proyectos definidos (`/api/modules` sigue como alias) |
+| POST | `/api/projects` | Crea un proyecto |
+| PATCH | `/api/projects/{nombre}` | Edita (renombrar arrastra sus máquinas) |
+| DELETE | `/api/projects/{nombre}` | Borra el proyecto; sus máquinas quedan sin proyecto |
+| PUT | `/api/machines/{id}/project-position` | Mueve/ordena una máquina (`project`, `before_id`, `after`) |
+| POST | `/api/projects/{nombre}/actions` | Enciende o apaga todo el proyecto (`action`, `confirmed`) |
+| GET | `/api/jobs/{id}` | Progreso de una operación de proyecto |
 | WS | `/ws/console/{id}` | Consola interactiva (PTY) |
 
 ---

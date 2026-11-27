@@ -149,7 +149,7 @@ class Manager:
 
 
 def _default_meta() -> dict[str, Any]:
-    return {"module": None, "description": "", "notes": "", "tags": []}
+    return {"module": None, "description": "", "notes": "", "tags": [], "position": 0}
 
 
 manager = Manager()

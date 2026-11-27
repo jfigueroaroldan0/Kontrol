@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, db, metrics
+from . import __version__, db, metrics, projects
 from .backends.base import BackendError
 from .backends.manager import manager
 
@@ -327,6 +327,9 @@ def network_action(backend: str, name: str, body: NetActionBody) -> dict:
 @app.get("/api/modules")
 def list_modules() -> list:
     return db.list_modules()
+
+
+projects.register(app)
 
 
 @app.exception_handler(BackendError)
