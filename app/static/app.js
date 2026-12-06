@@ -24,7 +24,7 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     topo: '<rect x="2" y="3" width="7" height="5" rx="1"/><rect x="15" y="3" width="7" height="5" rx="1"/><rect x="8.5" y="16" width="7" height="5" rx="1"/><path d="M5.5 8v3.5h13V8M12 11.5V16"/>',
   };
-  var TY = { kvm: ["b-kvm", "KVM"], docker: ["b-docker", "Docker"], lxc: ["b-lxc", "LXC"] };
+  var TY = { kvm: ["b-kvm", "KVM"], docker: ["b-docker", "Docker"], lxc: ["b-lxc", "LXC"], openstack: ["b-os", "OpenStack"] };
   var ST = {
     run: ["p-run", "en marcha", "s-run"],
     stop: ["p-stop", "detenida", "s-stop"],
@@ -83,8 +83,8 @@
   var pendingOff = {};         // ids de máquinas que hemos mandado apagar (aún en marcha)
 
   // ---- navegación entre vistas ----------------------------------------
-  var VIEWS = ["maquinas", "proyectos", "topologia", "ficha", "redes", "consola"];
-  var TITLES = { maquinas: "Máquinas", proyectos: "Proyectos", topologia: "Topología", ficha: "Ficha de máquina", redes: "Redes", consola: "Consola" };
+  var VIEWS = ["maquinas", "proyectos", "topologia", "ficha", "redes", "consola", "openstack"];
+  var TITLES = { maquinas: "Máquinas", proyectos: "Proyectos", topologia: "Topología", ficha: "Ficha de máquina", redes: "Redes", consola: "Consola", openstack: "OpenStack" };
   function show(v) {
     if (VIEWS.indexOf(v) < 0) v = "maquinas";
     document.querySelectorAll("section.view").forEach(function (s) {
@@ -100,6 +100,7 @@
     if (v === "topologia") { renderTopology(); loadTopology(); }
     if (v === "redes") loadNetworks();
     if (v === "consola") fillConsoleSelect();
+    if (v === "openstack" && window.NexoraOS) window.NexoraOS.render();
     window.scrollTo(0, 0);
   }
   document.addEventListener("click", function (e) {
@@ -145,10 +146,12 @@
         '<td class="num">' + esc(m.vcpus) + "</td>" +
         '<td class="num">' + esc(m.memory) + "</td>" +
         '<td class="mono">' + esc(m.ip) + "</td>" +
-        '<td class="mdesc">' + esc(m.description || "") + "</td>" +
-        "<td>" + moduleSelect(m.module) + "</td>" +
+        '<td><span class="modcell">' + moduleSelect(m.module) + "</span></td>" +
+        '<td class="mdesc" title="' + esc(m.description || "") + '">' + esc(m.description || "") + "</td>" +
         '<td><div class="rowacts">' + playStop +
-        '<button class="iact" title="Consola" data-act="console">' + svg(ICON.term) + "</button></div></td>" +
+        '<button class="iact" title="Consola" data-act="console">' + svg(ICON.term) + "</button>" +
+        (effState === "stop" ? '<button class="iact danger" title="Borrar máquina" data-delmachine="' + esc(m.id) + '">' + svg(ICON.trash) + "</button>" : "") +
+        "</div></td>" +
         "</tr>";
     }).join("");
     applyFilters();
@@ -161,40 +164,75 @@
     var dk = machines.filter(function (m) { return m.type === "docker"; }).length;
     var lx = machines.filter(function (m) { return m.type === "lxc"; }).length;
     document.getElementById("navcount").textContent = total;
-
-    function box(v, label) { return '<div class="card countbox"><div class="cv num">' + v + "</div>" + label + "</div>"; }
-    document.getElementById("maqcounts").innerHTML =
-      box(total, '<span class="cl">máquinas</span>') +
-      box('<span style="color:var(--ok)">' + run + "</span>", '<span class="cl">encendidas</span>') +
-      box(kvm, '<span class="cl"><span class="badge b-kvm">KVM</span></span>') +
-      box(dk, '<span class="cl"><span class="badge b-docker">Docker</span></span>') +
-      box(lx, '<span class="cl"><span class="badge b-lxc">LXC</span></span>');
+    var engines = (kvm ? 1 : 0) + (dk ? 1 : 0) + (lx ? 1 : 0) +
+      (machines.some(function (m) { return m.type === "openstack"; }) ? 1 : 0);
+    nf("maqsub").textContent = total + (total === 1 ? " máquina" : " máquinas") + " en " + engines +
+      (engines === 1 ? " motor" : " motores") + " · " + run + (run === 1 ? " encendida" : " encendidas");
+    var osn = machines.filter(function (m) { return m.type === "openstack"; }).length;
+    var cnt = { all: total, kvm: kvm, docker: dk, lxc: lx, openstack: osn };
+    document.querySelectorAll("#tipofilter [data-cnt]").forEach(function (s) { s.textContent = cnt[s.getAttribute("data-cnt")]; });
+    renderRailProjects();
 
     var el = document.getElementById("maqmetrics");
-    if (!metrics || !metrics.available) { el.innerHTML = ""; return; }
-    function card(lbl, val, unit, pct, color, foot) {
-      return '<div class="card tile"><div class="lbl">' + lbl + "</div>" +
+    var host = nf("railhost");
+    function tile(lbl, val, unit, pct, color, foot, warn) {
+      return '<div class="tile"><div class="lbl">' + lbl + "</div>" +
         '<div class="big num">' + val + "<small>" + unit + "</small></div>" +
-        '<div class="meter"><i style="width:' + Math.min(pct, 100) + "%;background:" + color + '"></i></div>' +
-        '<div class="foot">' + foot + "</div></div>";
+        '<div class="meter"><i style="width:' + Math.max(0, Math.min(pct, 100)) + "%;background:" + color + '"></i></div>' +
+        '<div class="foot' + (warn ? " warn" : "") + '">' + foot + "</div></div>";
     }
-    el.innerHTML =
-      card("RAM del host", metrics.mem_used_gib, " / " + metrics.mem_total_gib + " GiB", metrics.mem_percent,
-        metrics.mem_percent > 85 ? "var(--crit)" : "var(--warn)", metrics.mem_percent + "% en uso") +
-      card("Carga de CPU", metrics.cpu_percent, "% · " + metrics.cpu_count + " CPU", metrics.cpu_percent,
-        "var(--accent)", "carga 1m · " + metrics.load1) +
-      card("Disco /", metrics.disk_used_gib, " / " + metrics.disk_total_gib + " GiB", metrics.disk_percent,
-        metrics.disk_percent > 85 ? "var(--crit)" : "var(--ok)", metrics.disk_percent + "% en uso");
+    var html = tile("Encendidas", run, "de " + total, total ? run * 100 / total : 0, "var(--ok)",
+      (total - run) + (total - run === 1 ? " apagada" : " apagadas"));
+    if (!metrics || !metrics.available) { el.innerHTML = html; host.hidden = true; return; }
+    // RAM configurada en todas las máquinas (las que no tienen límite no cuentan)
+    var asig = machines.reduce(function (acc, m) {
+      if (m.type === "openstack") return acc;   // las instancias de la nube no gastan RAM de este equipo
+      var mm = /^([\d.]+)\s*(GiB|MiB)/.exec(String(m.memory || ""));
+      return acc + (mm ? parseFloat(mm[1]) / (mm[2] === "MiB" ? 1024 : 1) : 0);
+    }, 0);
+    var tot = metrics.mem_total_gib, asigPct = tot ? asig * 100 / tot : 0;
+    var libre = tot - asig, over = asigPct > 85;
+    html +=
+      tile("CPU del anfitrión", metrics.cpu_percent, "% · " + metrics.cpu_count + " núcleos", metrics.cpu_percent,
+        metrics.cpu_percent > 85 ? "var(--crit)" : "var(--ink-3)", "carga 1m · " + metrics.load1) +
+      tile("RAM del anfitrión", metrics.mem_used_gib, "/ " + tot + " GiB", metrics.mem_percent,
+        metrics.mem_percent > 85 ? "var(--crit)" : "var(--ink-3)", (Math.round((tot - metrics.mem_used_gib) * 10) / 10) + " GiB libres") +
+      tile("RAM asignada", Math.round(asig * 10) / 10, "/ " + tot + " GiB", asigPct,
+        asigPct > 100 ? "var(--crit)" : (over ? "var(--warn)" : "var(--ink-3)"),
+        libre < 0 ? "Encender todo no cabe: faltan " + (Math.round(-libre * 10) / 10) + " GiB"
+          : "Encender todo dejaría " + (Math.round(libre * 10) / 10) + " GiB libres", over);
+    el.innerHTML = html;
+
+    function hrow(lbl, val, pct) {
+      return '<div class="rh-r"><div class="rh-l"><span>' + lbl + "</span><b>" + val + "</b></div>" +
+        '<div class="meter"><i style="width:' + Math.min(pct, 100) + '%"></i></div></div>';
+    }
+    host.innerHTML = '<div class="rh-h">Anfitrión<span>' + metrics.cpu_count + " núcleos</span></div>" +
+      hrow("CPU", metrics.cpu_percent + " %", metrics.cpu_percent) +
+      hrow("RAM", metrics.mem_used_gib + " / " + tot + " GiB", metrics.mem_percent) +
+      hrow("Disco", Math.round(metrics.disk_used_gib) + " / " + Math.round(metrics.disk_total_gib) + " GiB", metrics.disk_percent);
+    host.hidden = false;
   }
 
   function renderModuleChips() {
-    var wrap = document.getElementById("modulofilter");
-    var html = '<span class="flabel">Proyecto</span><button class="chip" data-k="all" aria-pressed="true">Todos</button>';
-    modules.forEach(function (m) {
-      html += '<button class="chip" data-k="' + esc(m.name) + '">' + esc(m.name) + "</button>";
-    });
-    html += '<button class="chip" data-k="__none__">Sin proyecto</button>';
-    wrap.innerHTML = html;
+    var sel = nf("modulosel"), cur = sel.value || "all";
+    var html = '<option value="all">Todos los proyectos</option>';
+    modules.forEach(function (m) { html += '<option value="' + esc(m.name) + '">' + esc(m.name) + "</option>"; });
+    html += '<option value="__none__">Sin proyecto</option>';
+    sel.innerHTML = html;
+    sel.value = (cur === "all" || cur === "__none__" || modules.some(function (m) { return m.name === cur; })) ? cur : "all";
+    renderRailProjects();
+  }
+
+  // Proyectos en la barra lateral: al pulsar uno se filtra la lista de máquinas
+  function renderRailProjects() {
+    var cur = nf("modulosel").value;
+    nf("railprojects").innerHTML = modules.map(function (p) {
+      var n = machines.filter(function (m) { return m.module === p.name; }).length;
+      return '<button class="nav proj" data-proj="' + esc(p.name) + '" aria-current="' + (cur === p.name ? "true" : "false") + '">' +
+        '<span class="pdot" style="background:' + esc(p.color || "var(--ink-3)") + '"></span>' +
+        '<span class="t">' + esc(p.name) + '</span><span class="count">' + (n || "") + "</span></button>";
+    }).join("");
   }
 
   async function loadMachines() {
@@ -221,7 +259,7 @@
     var q = (document.getElementById("maqsearch").value || "").trim().toLowerCase();
     var est = document.getElementById("estadosel").value;
     var tip = activeChip("tipofilter");
-    var mod = activeChip("modulofilter");
+    var mod = nf("modulosel").value || "all";
     var shown = 0;
     tbody.querySelectorAll("tr").forEach(function (tr) {
       var okQ = !q || (tr.getAttribute("data-search") || "").indexOf(q) >= 0;
@@ -285,12 +323,70 @@
     if (actBtn) {
       e.stopPropagation();
       var act = actBtn.getAttribute("data-act");
-      if (act === "console") { openConsole(id); return; }
+      if (act === "console") {
+        if (tr.getAttribute("data-type") === "openstack" && window.NexoraOS) window.NexoraOS.console(id);
+        else openConsole(id);
+        return;
+      }
       doAction(id, act);
       return;
     }
     openFicha(id);
   });
+
+  // ---- borrar máquina (solo apagada) ---------------------------------
+  async function openDeleteMachine(id) {
+    var plan;
+    try { plan = await api("/api/machines/" + encodeURIComponent(id) + "/delete-plan"); }
+    catch (e) { toast("Error: " + e.message, "err"); return; }
+    if (plan.running) { toast("Apaga la máquina antes de borrarla", "err"); return; }
+    var li = function (it, why) {
+      return "<li><span class=\"mono\">" + esc(it.path) + "</span>" + (it.dev ? ' <span class="muted">· ' + esc(it.dev) + "</span>" : "") +
+        (why && it.why ? ' <span class="muted">— ' + esc(it.why) + "</span>" : "") + "</li>";
+    };
+    var t = ty(plan.type);
+    var wrap = document.createElement("div");
+    wrap.className = "modal";
+    wrap.innerHTML =
+      '<div class="sheet" role="dialog" aria-modal="true" aria-label="Borrar máquina">' +
+      '<div class="sheet-h"><h3>Borrar ' + esc(plan.name) + '</h3><span class="badge ' + t[0] + '">' + t[1] + "</span>" +
+      '<button class="iact x" data-x aria-label="Cerrar">' + svg('<path d="M6 6l12 12M18 6L6 18"/>') + "</button></div>" +
+      '<div class="sheet-b"><div class="delplan">' +
+      "<p><b>Se borrará:</b></p><ul>" + plan.delete.map(function (i) { return li(i); }).join("") +
+      (plan.snapshots ? "<li>" + plan.snapshots + " snapshot" + (plan.snapshots > 1 ? "s" : "") + "</li>" : "") + "</ul>" +
+      (plan.keep.length ? "<p><b>Se conserva:</b></p><ul>" + plan.keep.map(function (i) { return li(i, true); }).join("") + "</ul>" : "") +
+      '<p class="muted">No se puede deshacer. Escribe <b class="mono">' + esc(plan.name) + "</b> para confirmar.</p></div>" +
+      '<div class="field"><input type="text" data-confirm autocomplete="off" spellcheck="false" placeholder="' + esc(plan.name) + '"></div>' +
+      '<p class="errline" data-err hidden></p></div>' +
+      '<div class="sheet-f"><button class="tbtn" data-x>Cancelar</button>' +
+      '<button class="tbtn danger-solid" data-go disabled>' + svg(ICON.trash) + "Borrar definitivamente</button></div></div>";
+    document.body.appendChild(wrap);
+    var inp = wrap.querySelector("[data-confirm]"), go = wrap.querySelector("[data-go]"), err = wrap.querySelector("[data-err]");
+    var close = function () { wrap.remove(); };
+    inp.addEventListener("input", function () { go.disabled = inp.value !== plan.name; });
+    inp.addEventListener("keydown", function (e) { if (e.key === "Enter" && !go.disabled) go.click(); if (e.key === "Escape") close(); });
+    wrap.addEventListener("click", function (e) { if (e.target === wrap || e.target.closest("[data-x]")) close(); });
+    go.addEventListener("click", async function () {
+      go.disabled = true; err.hidden = true; go.lastChild.textContent = "Borrando…";
+      try {
+        var r = await api("/api/machines/" + encodeURIComponent(id) + "?confirm=" + encodeURIComponent(inp.value), { method: "DELETE" });
+        close();
+        toast("Borrada: " + plan.name + (r.errors && r.errors.length ? " (algún fichero no se pudo quitar: " + r.errors.join("; ") + ")" : ""),
+          r.errors && r.errors.length ? "err" : "ok");
+        if (location.hash === "#ficha") show("maquinas");
+        await loadMachines();
+      } catch (e) {
+        err.textContent = e.message; err.hidden = false; go.disabled = false; go.lastChild.textContent = "Borrar definitivamente";
+      }
+    });
+    setTimeout(function () { inp.focus(); }, 30);
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-delmachine]");
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    openDeleteMachine(b.getAttribute("data-delmachine"));
+  }, true);
 
   // ---- ficha -----------------------------------------------------------
   async function openFicha(id) {
@@ -313,10 +409,18 @@
     }
   }
 
+  var fichaTab = "resumen";
+  document.getElementById("fichaBody").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-ftab]"); if (!b) return;
+    fichaTab = b.getAttribute("data-ftab");
+    this.querySelectorAll("[data-ftab]").forEach(function (x) { x.setAttribute("aria-selected", x === b ? "true" : "false"); });
+    this.querySelectorAll("[data-fpane]").forEach(function (p) { p.hidden = p.getAttribute("data-fpane") !== fichaTab; });
+  });
+
   function lifecycleButtons(d) {
     var on = d.state === "run", paused = d.state === "pause";
     var btns = [];
-    if (!on && !paused) btns.push(["start", "Arrancar", ICON.play, ""]);
+    if (!on && !paused) btns.push(["start", "Arrancar", ICON.play, "primary"]);
     if (on) btns.push(["stop", "Apagar", ICON.stop, ""]);
     if (on) btns.push(["reboot", "Reiniciar", ICON.reboot, ""]);
     if (paused) btns.push(["resume", "Reanudar", ICON.play, ""]);
@@ -325,40 +429,64 @@
     var html = btns.map(function (b) {
       return '<button class="tbtn sm ' + b[3] + '" data-fichaact="' + b[0] + '">' + svg(b[2]) + b[1] + "</button>";
     }).join("");
+    if (d.state === "stop") html += '<button class="tbtn sm danger" data-delmachine="' + esc(d.id) + '">' + svg(ICON.trash) + "Borrar</button>";
     html += '<span class="spacer"></span>';
     if (d.type === "kvm") {
       html += '<button class="tbtn sm" data-resources="1">' + svg(ICON.cpu) + "Recursos</button>";
+    }
+    if (d.type === "openstack") {
+      html += '<button class="tbtn sm" data-oslog="1">' + svg('<path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/>') + "Registro</button>";
+      html += '<button class="tbtn sm" data-console="1">' + svg(ICON.term) + "Consola web</button>";
+      return html;
     }
     html += '<button class="tbtn sm" data-console="1">' + svg(ICON.term) + "Consola</button>";
     return html;
   }
 
   function renderFicha(d) {
+    if (!currentMachine || currentMachine.id !== d.id) fichaTab = "resumen";
     currentMachine = d;
     var t = ty(d.type), s = st(d.state);
+    var real = function (v) { return v != null && v !== "" && v !== "—"; };
+    var mainDisk = (d.disks || []).filter(function (x) { return x.device === "disk" && real(x.capacity); })[0];
+    var res = [];
+    if (real(d.vcpus)) res.push(esc(d.vcpus) + " vCPU");
+    if (real(d.memory)) res.push(esc(d.memory));
+    if (mainDisk) res.push(esc(mainDisk.capacity));
     var html = "";
-    html += '<div class="detailtop"><h2 id="fichaName">' + esc(d.name) + "</h2>" +
+    html += '<div class="detailtop"><div class="dicon ' + t[0] + '">' +
+      svg(d.type === "docker" ? '<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'
+        : '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>') + "</div>" +
+      '<div class="dinfo"><h2 id="fichaName">' + esc(d.name) + "</h2>" +
+      '<div class="dmeta"><span class="pill ' + s[0] + '"><span class="dot"></span>' + s[1] + "</span>" +
       '<span class="badge ' + t[0] + '">' + t[1] + "</span>" +
-      (d.module ? '<span class="tag" style="background:var(--surface-2);color:var(--ink-2)">' + esc(d.module) + "</span>" : "") +
-      '<span class="pill ' + s[0] + '"><span class="dot"></span>' + s[1] + "</span></div>";
-    html += '<div class="lifecycle" data-id="' + esc(d.id) + '">' + lifecycleButtons(d) + "</div>";
+      (d.module ? '<span class="dproj"><span class="pdot" style="background:' + esc(projColor(d.module)) + '"></span>' + esc(d.module) + "</span>" : "") +
+      (res.length ? '<span class="sep">·</span><span>' + res.join(" · ") + "</span>" : "") +
+      "</div></div>" +
+      '<div class="lifecycle" data-id="' + esc(d.id) + '">' + lifecycleButtons(d) + "</div></div>";
 
-    html += '<div class="detail"><div class="col">';
-    // Descripción y notas (editable al pinchar)
-    html += '<div class="card" id="metaCard"><div class="panel-h"><h3>Descripción y notas</h3>' +
-      '<button class="tbtn sm" data-meta-edit="1">' + svg(ICON.edit) + "Editar</button></div>" +
-      '<div class="panel-b" id="metaBody">' + metaDisplayHtml(d) + "</div></div>";
-    // Usuarios
-    html += '<div class="card"><div class="panel-h"><h3>Usuarios <span class="mono" style="font-weight:400;color:var(--ink-3)">/etc/passwd</span></h3>' +
-      '<button class="tbtn sm" data-users="' + esc(d.id) + '">Cargar</button></div>' +
-      '<div class="panel-b" id="usersBox"><p class="muted">Pulsa «Cargar» para leer los usuarios dentro de la máquina.</p></div></div>';
-    html += "</div><div class='col'>";
-    // Recursos / características según backend
+    var tabs = [["resumen", "Resumen"]];
+    if (d.type === "kvm" || (d.disks && d.disks.length)) tabs.push(["discos", "Discos"]);
+    if (d.type === "kvm" || (d.nics && d.nics.length) || (d._networks && d._networks.length)) tabs.push(["red", "Red"]);
+    tabs.push(["usuarios", "Usuarios"]);
+    if (!tabs.some(function (x) { return x[0] === fichaTab; })) fichaTab = "resumen";
+    html += '<div class="ftabs" role="tablist" aria-label="Secciones de la ficha">' + tabs.map(function (x) {
+      return '<button class="ftab" role="tab" data-ftab="' + x[0] + '" aria-selected="' + (x[0] === fichaTab) + '">' + x[1] + "</button>";
+    }).join("") + "</div>";
+    function pane(id, cls) { return '<div class="detail ' + (cls || "") + '" data-fpane="' + id + '"' + (id === fichaTab ? "" : " hidden") + ">"; }
+
+    // RESUMEN: características + descripción y notas
+    html += pane("resumen") + '<div class="col">';
     var kv = [["vCPU", d.vcpus], ["Memoria", d.memory], ["IP", d.ip], ["Arranque automático", d.autostart ? "sí" : "no"]];
     if (d.type === "kvm") {
       kv.push(["Arquitectura", d.arch], ["Máquina", d.machine_type], ["Firmware", d.firmware]);
       if (d.graphics) kv.push(["Pantalla", (d.graphics.type || "") + " · puerto " + (d.graphics.port || "")]);
       if (d.uuid) kv.push(["UUID", d.uuid]);
+    } else if (d.type === "openstack") {
+      kv = [["Sabor", d.flavor], ["vCPU", d.vcpus], ["Memoria", d.memory], ["Imagen", d.image],
+        ["IP", d.ip], ["Par de claves", d.key_name], ["Grupos de seguridad", (d.security_groups || []).join(", ")],
+        ["Estado en OpenStack", d.os_status], ["Zona", d.availability_zone], ["Creada", (d.created || "").replace("T", " ").replace("Z", "")],
+        ["ID", d.server_id]];
     } else if (d.type === "docker") {
       kv.push(["Imagen", d.image], ["Política reinicio", d.restart_policy]);
       if (d.ports && d.ports.length) kv.push(["Puertos", d.ports.join(", ")]);
@@ -366,14 +494,21 @@
     html += card("Características", '<dl class="kv">' + kv.map(function (p) {
       return "<dt>" + esc(p[0]) + "</dt><dd>" + esc(p[1] || "—") + "</dd>";
     }).join("") + "</dl>");
-    // Discos (KVM)
+    html += '</div><div class="col">';
+    // Descripción y notas (editable al pinchar)
+    html += '<div class="card" id="metaCard"><div class="panel-h"><h3>Descripción y notas</h3>' +
+      '<button class="tbtn sm" data-meta-edit="1">' + svg(ICON.edit) + "Editar</button></div>" +
+      '<div class="panel-b" id="metaBody">' + metaDisplayHtml(d) + "</div></div>";
+    html += "</div></div>";
+    // DISCOS (KVM)
     if (d.type === "kvm" || (d.disks && d.disks.length)) {
+      html += pane("discos", "one") + '<div class="col">';
       var diskRows = (d.disks && d.disks.length)
         ? d.disks.map(function (dk) {
           var meta = esc(dk.device) + (dk.format ? " · " + esc(dk.format) : "") +
             (dk.capacity && dk.capacity !== "—" ? " · " + esc(dk.capacity) : "");
           var canResize = dk.device === "disk" && d.type === "kvm";
-          var right = '<span class="mono res" style="max-width:190px;overflow:hidden;text-overflow:ellipsis">' + esc(dk.source) + "</span>";
+          var right = '<span class="mono res" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(dk.source) + "</span>";
           if (canResize) {
             right += '<button class="tbtn sm" data-disk-resize="' + esc(dk.dev) +
               '" data-disk-cap="' + esc(dk.capacity_bytes || 0) + '">' + svg(ICON.grow) + "Agrandar</button>";
@@ -388,8 +523,11 @@
         : "";
       html += '<div class="card"><div class="panel-h"><h3>Discos</h3>' + diskHead +
         '</div><div class="panel-b">' + diskRows + "</div></div>";
+      html += "</div></div>";
     }
-    // Interfaces
+    // RED: interfaces + redes que usa
+    var hasRed = d.type === "kvm" || (d.nics && d.nics.length) || (d._networks && d._networks.length);
+    if (hasRed) html += pane("red", "one") + '<div class="col">';
     if (d.type === "kvm" || (d.nics && d.nics.length)) {
       var nicRows = (d.nics && d.nics.length)
         ? d.nics.map(function (n) {
@@ -424,7 +562,13 @@
           '<span class="chev">' + svg('<path d="M9 18l6-6-6-6"/>') + "</span></div>";
       }).join(""));
     }
-    html += "</div></div>";
+    if (hasRed) html += "</div></div>";
+    // USUARIOS
+    html += pane("usuarios", "one") + '<div class="col">' +
+      '<div class="card"><div class="panel-h"><h3>Usuarios <span class="mono" style="font-weight:400;color:var(--ink-3)">/etc/passwd</span></h3>' +
+      '<button class="tbtn sm" data-users="' + esc(d.id) + '">Cargar</button></div>' +
+      '<div class="panel-b" id="usersBox"><p class="muted">Pulsa «Cargar» para leer los usuarios dentro de la máquina.</p></div></div>' +
+      "</div></div>";
     document.getElementById("fichaBody").innerHTML = html;
   }
 
@@ -487,7 +631,11 @@
     var id = (e.target.closest(".lifecycle") || {}).getAttribute ? e.target.closest(".lifecycle").getAttribute("data-id") : null;
     var act = e.target.closest("[data-fichaact]");
     if (act && id) { doAction(id, act.getAttribute("data-fichaact")); setTimeout(function () { openFicha(id); }, 800); return; }
-    if (e.target.closest("[data-console]") && id) { openConsole(id); return; }
+    if (e.target.closest("[data-console]") && id) {
+      if (id.indexOf("openstack:") === 0 && window.NexoraOS) window.NexoraOS.console(id); else openConsole(id);
+      return;
+    }
+    if (e.target.closest("[data-oslog]") && id && window.NexoraOS) { window.NexoraOS.log(id); return; }
     if (e.target.closest("[data-resources]")) { openResources(); return; }
     if (e.target.closest("[data-meta-edit]")) { enterMetaEdit(); return; }
     if (e.target.closest("[data-meta-cancel]")) { cancelMetaEdit(); return; }
@@ -628,6 +776,7 @@
     net.innerHTML = '<option value="">Cargando redes…</option>';
     document.getElementById("newvmmodal").hidden = false;
     setTimeout(function () { document.getElementById("f-vm-name").focus(); }, 30);
+    if (window.NexoraOS) window.NexoraOS.prefetch();
     try {
       var results = await Promise.all([
         api("/api/base-images").catch(function () { return []; }),
@@ -1359,7 +1508,6 @@
     html += '<button class="tbtn sm" data-pact="stop" ' + (busy || none ? "disabled" : "") + ">" + svg(ICON.power) + "Apagar</button>";
     if (job) html += '<button class="tbtn sm" data-pact="job">' + (busy ? "Ver progreso" : "Ver resultado") + "</button>";
     html += '<button class="tbtn sm" data-pact="topo">' + svg(ICON.topo) + "Topología</button>";
-    html += '<button class="iact" title="Editar proyecto" data-pact="edit">' + svg(ICON.edit) + "</button>";
     return html + "</div>";
   }
 
@@ -1395,6 +1543,7 @@
         '<div class="pg-title">' + (isProj ? '<span class="pg-color" style="background:' + esc(g.color || "var(--ink-3)") + '"></span>' : "") +
         "<strong>" + esc(g.name) + "</strong>" + (g.desc ? '<span class="pg-desc">' + esc(g.desc) + "</span>" : "") + "</div>" +
         '<div class="pg-count">' + on + " de " + list.length + " encendidas</div>" +
+        (isProj ? '<button class="iact pg-edit" title="Editar proyecto" data-pact="edit">' + svg(ICON.edit) + "</button>" : "") +
         (isProj ? projHeadActions(g.key, all) : "") +
         "</div>" +
         '<div class="pg-frame">' + list.map(projCard).join("") +
@@ -1988,6 +2137,12 @@
     nf("btnnew").addEventListener("click", openNewVm);
     nf("f-vm-mode").addEventListener("click", function (e) {
       var b = e.target.closest(".seg-btn"); if (!b) return;
+      if (b.getAttribute("data-mode") === "openstack") {
+        // instancia en la nube: se cierra este diálogo y se abre el formulario de OpenStack
+        nf("newvmmodal").hidden = true;
+        if (window.NexoraOS) window.NexoraOS.newServer();
+        return;
+      }
       setVmMode(b.getAttribute("data-mode"));
     });
     nf("newvmmodal-x").addEventListener("click", function () { nf("newvmmodal").hidden = true; });
@@ -2002,7 +2157,13 @@
     try { modules = await api("/api/projects"); } catch (e) { modules = []; }
     renderModuleChips();
     renderProjScope();
-    wireChips("modulofilter");
+    nf("modulosel").addEventListener("change", function () { applyFilters(); renderRailProjects(); });
+    nf("railprojects").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-proj]"); if (!b) return;
+      var name = b.getAttribute("data-proj"), sel = nf("modulosel");
+      sel.value = sel.value === name ? "all" : name;   // segundo clic quita el filtro
+      show("maquinas"); applyFilters(); renderRailProjects();
+    });
     await loadMachines();
 
     var start = (location.hash || "").replace("#", "");
@@ -2011,6 +2172,11 @@
     // refresco periódico de la lista + métricas
     setInterval(loadMachines, 15000);
   }
+
+  // Lo que necesita el módulo de OpenStack (os.js)
+  window.Nexora = { api: api, esc: esc, toast: toast, svg: svg, ICON: ICON, st: st, show: show,
+    openFicha: openFicha, reload: loadMachines, projColor: projColor,
+    machines: function () { return machines; } };
 
   init();
 })();
