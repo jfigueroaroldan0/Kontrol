@@ -19,8 +19,10 @@ from pydantic import BaseModel
 from . import __version__, db, metrics, projects
 from .backends.base import BackendError
 from .backends.manager import manager
+from .openstack_api import router as openstack_router
 
 app = FastAPI(title="Nexora", version=__version__)
+app.include_router(openstack_router)
 
 STATIC_DIR = Path(__file__).parent / "static"
 

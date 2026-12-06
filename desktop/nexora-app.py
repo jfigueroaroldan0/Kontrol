@@ -46,6 +46,11 @@ class NexoraWindow(Gtk.Window):
         self.webview = WebKit2.WebView()
         settings = self.webview.get_settings()
         settings.set_property("enable-developer-extras", True)
+        # Para que la web sepa que va dentro de la app (enlaces externos → navegador).
+        settings.set_user_agent_with_application_details("NexoraApp", "1")
+        # Enlaces que piden ventana nueva (consola web de OpenStack…): al navegador.
+        self.webview.connect("create", self._on_create)
+        self.webview.connect("decide-policy", self._on_policy)
         self.webview.load_uri(URL)
         # Dentro de un ScrolledWindow para que la ventana pueda reducirse por
         # debajo del tamaño natural del contenido sin bloquearse.
@@ -56,6 +61,24 @@ class NexoraWindow(Gtk.Window):
 
         self.connect("destroy", Gtk.main_quit)
         self.connect("key-press-event", self._on_key)
+
+    def _open_external(self, uri):
+        if uri and uri.startswith(("http://", "https://")):
+            try:
+                Gtk.show_uri_on_window(self, uri, Gdk.CURRENT_TIME)
+            except Exception:
+                pass
+
+    def _on_create(self, _webview, action):
+        self._open_external(action.get_request().get_uri())
+        return None
+
+    def _on_policy(self, _webview, decision, kind):
+        if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            self._open_external(decision.get_navigation_action().get_request().get_uri())
+            decision.ignore()
+            return True
+        return False
 
     def _on_key(self, _widget, event):
         # Solo atajos que NO use una terminal; todo lo demás (Ctrl+W, Ctrl+C,

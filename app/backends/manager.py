@@ -8,6 +8,7 @@ from .base import Backend, BackendError, Machine
 from .docker_be import DockerBackend
 from .kvm import KvmBackend
 from .lxc import LxcBackend
+from .openstack_be import OpenStackBackend
 
 
 class Manager:
@@ -19,6 +20,8 @@ class Manager:
             self._backends["docker"] = DockerBackend()
         if "lxc" in config.ENABLED_BACKENDS:
             self._backends["lxc"] = LxcBackend()
+        if "openstack" in config.ENABLED_BACKENDS:
+            self._backends["openstack"] = OpenStackBackend()
 
     def backend(self, type_: str) -> Backend:
         be = self._backends.get(type_)
