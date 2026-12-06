@@ -37,7 +37,7 @@ class ProjectActionBody(BaseModel):
     confirmed: bool = False
 
 
-# Trabajos en curso/terminados (en memoria: se pierden al reiniciar Nexora).
+# Trabajos en curso/terminados (en memoria: se pierden al reiniciar Kontrol).
 _jobs: dict[str, dict[str, Any]] = {}
 _jobs_lock = threading.Lock()
 _busy_projects: set[str] = set()

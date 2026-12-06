@@ -1,12 +1,12 @@
 <div align="center">
 
-# Nexora
+# Kontrol
 
 **Un único panel web para gestionar máquinas KVM/QEMU, contenedores Docker y LXC, agrupadas por proyecto.**
 
 </div>
 
-Nexora reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, los contenedores **Docker** y los contenedores **LXC clásico** de un anfitrión, con métricas del host, consola web, gestión de redes y **proyectos** que agrupan máquinas de los tres tipos. Pensado para laboratorios docentes: ejecuta en local y se ata por defecto a `127.0.0.1`.
+Kontrol reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, los contenedores **Docker** y los contenedores **LXC clásico** de un anfitrión, con métricas del host, consola web, gestión de redes y **proyectos** que agrupan máquinas de los tres tipos. Pensado para laboratorios docentes: ejecuta en local y se ata por defecto a `127.0.0.1`.
 
 ![estado](https://img.shields.io/badge/estado-v0.1-blue) ![licencia](https://img.shields.io/badge/licencia-MIT-green)
 
@@ -48,7 +48,7 @@ Navegador  ──HTTP/WebSocket──►  FastAPI (app/main.py)
 
 - **Backend:** Python + FastAPI, un proceso. Métricas con `psutil`.
 - **Frontend:** HTML/CSS/JS sin framework ni build, servido por el propio FastAPI. Terminal con [xterm.js].
-- **Persistencia:** SQLite (`~/.local/share/nexora/nexora.db`) solo para los metadatos propios (proyecto y orden, descripción, notas, etiquetas). El estado real vive en cada backend.
+- **Persistencia:** SQLite (`~/.local/share/kontrol/kontrol.db`) solo para los metadatos propios (proyecto y orden, descripción, notas, etiquetas). El estado real vive en cada backend.
 
 ---
 
@@ -58,7 +58,7 @@ Navegador  ──HTTP/WebSocket──►  FastAPI (app/main.py)
 - Acceso a los backends que quieras usar:
   - **KVM:** `libvirt` y `python3-libvirt` (`qemu:///system`). El usuario en el grupo `libvirt`.
   - **Docker:** daemon de Docker y el usuario en el grupo `docker`.
-  - **LXC:** herramientas `lxc-*` (LXC clásico). Los contenedores de sistema son de root, así que Nexora usa `sudo` para las órdenes `lxc-*`.
+  - **LXC:** herramientas `lxc-*` (LXC clásico). Los contenedores de sistema son de root, así que Kontrol usa `sudo` para las órdenes `lxc-*`.
 - `python3-psutil` para las métricas.
 
 Cada backend se degrada de forma independiente: si falta uno, el resto sigue funcionando.
@@ -86,44 +86,44 @@ cd Nexora
 
 ```bash
 ./run.sh
-# Nexora escuchando en http://127.0.0.1:8080
+# Kontrol escuchando en http://127.0.0.1:8080
 ```
 
 Abre <http://127.0.0.1:8080>.
 
-Como servicio systemd (opcional): edita `nexora.service`, cópialo a `/etc/systemd/system/` y:
+Como servicio systemd (opcional): edita `kontrol.service`, cópialo a `/etc/systemd/system/` y:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now nexora
+sudo systemctl enable --now kontrol
 ```
 
 ### Configuración (variables de entorno)
 
 | Variable | Por defecto | Descripción |
 |----------|-------------|-------------|
-| `NEXORA_HOST` | `127.0.0.1` | Interfaz donde escucha |
-| `NEXORA_PORT` | `8080` | Puerto |
-| `NEXORA_LIBVIRT_URI` | `qemu:///system` | URI de libvirt |
-| `NEXORA_LXC_SUDO` | `1` | Usa `sudo` para las órdenes `lxc-*` |
-| `NEXORA_BACKENDS` | `kvm,docker,lxc` | Backends activos |
-| `NEXORA_DATA_DIR` | `~/.local/share/nexora` | Directorio de la base de datos |
+| `KONTROL_HOST` | `127.0.0.1` | Interfaz donde escucha |
+| `KONTROL_PORT` | `8080` | Puerto |
+| `KONTROL_LIBVIRT_URI` | `qemu:///system` | URI de libvirt |
+| `KONTROL_LXC_SUDO` | `1` | Usa `sudo` para las órdenes `lxc-*` |
+| `KONTROL_BACKENDS` | `kvm,docker,lxc` | Backends activos |
+| `KONTROL_DATA_DIR` | `~/.local/share/kontrol` | Directorio de la base de datos |
 
 ### Seguridad
 
-Nexora **no** trae autenticación: tiene control real sobre el host (crear/borrar nada todavía, pero sí arrancar/parar). Por eso escucha solo en `127.0.0.1`. Si lo expones a la red local (`NEXORA_HOST=0.0.0.0`), ponlo detrás de un proxy con autenticación.
+Kontrol **no** trae autenticación: tiene control real sobre el host (crear/borrar nada todavía, pero sí arrancar/parar). Por eso escucha solo en `127.0.0.1`. Si lo expones a la red local (`KONTROL_HOST=0.0.0.0`), ponlo detrás de un proxy con autenticación.
 
 ---
 
 ## Menú de aplicaciones
 
-Para tener Nexora como una aplicación más del sistema, con su icono:
+Para tener Kontrol como una aplicación más del sistema, con su icono:
 
 ```bash
 ./desktop/install-menu.sh
 ```
 
-Instala la entrada `.desktop` y el icono en `~/.local/share`. Después busca **Nexora** en el menú de aplicaciones: al abrirla arranca el servidor (si no lo estaba) y abre la interfaz en una **ventana de aplicación propia** (GTK + WebKit, sin barra de navegador). Si no hay WebKit, usa un navegador de la familia Chromium en modo app (`--app`) y, como último recurso, el navegador por defecto.
+Instala la entrada `.desktop` y el icono en `~/.local/share`. Después busca **Kontrol** en el menú de aplicaciones: al abrirla arranca el servidor (si no lo estaba) y abre la interfaz en una **ventana de aplicación propia** (GTK + WebKit, sin barra de navegador). Si no hay WebKit, usa un navegador de la familia Chromium en modo app (`--app`) y, como último recurso, el navegador por defecto.
 
 ## Desinstalación
 

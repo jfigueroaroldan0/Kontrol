@@ -1,4 +1,4 @@
-/* Nexora — lógica del frontend. Vanilla JS sobre la API REST + WebSocket. */
+/* Kontrol — lógica del frontend. Vanilla JS sobre la API REST + WebSocket. */
 (function () {
   "use strict";
 
@@ -100,7 +100,7 @@
     if (v === "topologia") { renderTopology(); loadTopology(); }
     if (v === "redes") loadNetworks();
     if (v === "consola") fillConsoleSelect();
-    if (v === "openstack" && window.NexoraOS) window.NexoraOS.render();
+    if (v === "openstack" && window.KontrolOS) window.KontrolOS.render();
     window.scrollTo(0, 0);
   }
   document.addEventListener("click", function (e) {
@@ -324,7 +324,7 @@
       e.stopPropagation();
       var act = actBtn.getAttribute("data-act");
       if (act === "console") {
-        if (tr.getAttribute("data-type") === "openstack" && window.NexoraOS) window.NexoraOS.console(id);
+        if (tr.getAttribute("data-type") === "openstack" && window.KontrolOS) window.KontrolOS.console(id);
         else openConsole(id);
         return;
       }
@@ -632,10 +632,10 @@
     var act = e.target.closest("[data-fichaact]");
     if (act && id) { doAction(id, act.getAttribute("data-fichaact")); setTimeout(function () { openFicha(id); }, 800); return; }
     if (e.target.closest("[data-console]") && id) {
-      if (id.indexOf("openstack:") === 0 && window.NexoraOS) window.NexoraOS.console(id); else openConsole(id);
+      if (id.indexOf("openstack:") === 0 && window.KontrolOS) window.KontrolOS.console(id); else openConsole(id);
       return;
     }
-    if (e.target.closest("[data-oslog]") && id && window.NexoraOS) { window.NexoraOS.log(id); return; }
+    if (e.target.closest("[data-oslog]") && id && window.KontrolOS) { window.KontrolOS.log(id); return; }
     if (e.target.closest("[data-resources]")) { openResources(); return; }
     if (e.target.closest("[data-meta-edit]")) { enterMetaEdit(); return; }
     if (e.target.closest("[data-meta-cancel]")) { cancelMetaEdit(); return; }
@@ -776,7 +776,7 @@
     net.innerHTML = '<option value="">Cargando redes…</option>';
     document.getElementById("newvmmodal").hidden = false;
     setTimeout(function () { document.getElementById("f-vm-name").focus(); }, 30);
-    if (window.NexoraOS) window.NexoraOS.prefetch();
+    if (window.KontrolOS) window.KontrolOS.prefetch();
     try {
       var results = await Promise.all([
         api("/api/base-images").catch(function () { return []; }),
@@ -1430,7 +1430,7 @@
     var handle = document.getElementById("termresizer");
     if (!box || !handle) return;
     try {
-      var saved = parseInt(localStorage.getItem("nexora-term-h"), 10);
+      var saved = parseInt(localStorage.getItem("kontrol-term-h") || localStorage.getItem("nexora-term-h"), 10);
       if (saved >= 240) box.style.height = saved + "px";
     } catch (e) {}
     var dragging = false, startY = 0, startH = 0;
@@ -1449,7 +1449,7 @@
       if (!dragging) return;
       dragging = false;
       document.body.style.userSelect = "";
-      try { localStorage.setItem("nexora-term-h", Math.round(box.getBoundingClientRect().height)); } catch (e) {}
+      try { localStorage.setItem("kontrol-term-h", Math.round(box.getBoundingClientRect().height)); } catch (e) {}
       fitSession(activeSession());
     }
     handle.addEventListener("pointerup", endDrag);
@@ -2092,7 +2092,7 @@
   function toggleTheme() {
     var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", next);
-    try { localStorage.setItem("nexora-theme", next); } catch (e) {}
+    try { localStorage.setItem("kontrol-theme", next); } catch (e) {}
     syncThemeBtn();
   }
 
@@ -2140,7 +2140,7 @@
       if (b.getAttribute("data-mode") === "openstack") {
         // instancia en la nube: se cierra este diálogo y se abre el formulario de OpenStack
         nf("newvmmodal").hidden = true;
-        if (window.NexoraOS) window.NexoraOS.newServer();
+        if (window.KontrolOS) window.KontrolOS.newServer();
         return;
       }
       setVmMode(b.getAttribute("data-mode"));
@@ -2174,7 +2174,7 @@
   }
 
   // Lo que necesita el módulo de OpenStack (os.js)
-  window.Nexora = { api: api, esc: esc, toast: toast, svg: svg, ICON: ICON, st: st, show: show,
+  window.Kontrol = { api: api, esc: esc, toast: toast, svg: svg, ICON: ICON, st: st, show: show,
     openFicha: openFicha, reload: loadMachines, projColor: projColor,
     machines: function () { return machines; } };
 

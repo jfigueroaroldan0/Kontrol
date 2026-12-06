@@ -1,1 +1,1 @@
-"""Backends de Nexora."""
+"""Backends de Kontrol."""

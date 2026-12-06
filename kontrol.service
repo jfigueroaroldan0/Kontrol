@@ -1,0 +1,22 @@
+# Unidad systemd de ejemplo para Kontrol.
+# Cópiala a /etc/systemd/system/kontrol.service (ajusta User y rutas),
+# luego: sudo systemctl daemon-reload && sudo systemctl enable --now kontrol
+#
+# Nota: el usuario necesita acceso a libvirt (grupo libvirt), al socket de
+# Docker (grupo docker) y, para LXC clásico, a sudo para las órdenes lxc-*.
+
+[Unit]
+Description=Kontrol - panel KVM/Docker/LXC
+After=network.target libvirtd.service docker.service
+
+[Service]
+Type=simple
+User=jesusfigueroa
+WorkingDirectory=/home/jesusfigueroa/Nexora
+Environment=KONTROL_HOST=127.0.0.1
+Environment=KONTROL_PORT=8080
+ExecStart=/home/jesusfigueroa/Nexora/.venv/bin/uvicorn app.main:app --host ${KONTROL_HOST} --port ${KONTROL_PORT}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

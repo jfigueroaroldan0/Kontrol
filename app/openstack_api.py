@@ -17,7 +17,7 @@ def _be():
     try:
         return manager.backend("openstack")
     except BackendError:
-        raise HTTPException(status_code=503, detail="El backend de OpenStack está desactivado (NEXORA_BACKENDS).")
+        raise HTTPException(status_code=503, detail="El backend de OpenStack está desactivado (KONTROL_BACKENDS).")
 
 
 def _run(fn: Callable[..., Any], *args: Any, status: int = 409, **kwargs: Any) -> Any:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arranca el servidor de Nexora.
+# Arranca el servidor de Kontrol.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -8,8 +8,8 @@ if [[ -d .venv ]]; then
   source .venv/bin/activate
 fi
 
-HOST="${NEXORA_HOST:-127.0.0.1}"
-PORT="${NEXORA_PORT:-8080}"
+HOST="${KONTROL_HOST:-127.0.0.1}"
+PORT="${KONTROL_PORT:-8080}"
 
-echo "Nexora escuchando en http://${HOST}:${PORT}"
+echo "Kontrol escuchando en http://${HOST}:${PORT}"
 exec uvicorn app.main:app --host "$HOST" --port "$PORT" "$@"

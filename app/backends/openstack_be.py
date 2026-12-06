@@ -5,7 +5,7 @@ Las instancias del proyecto aparecen en la lista de máquinas como tipo
 (redes, routers, grupos de seguridad, IPs flotantes, volúmenes, pares de
 claves, imágenes y sabores) que usa la API ``/api/openstack``.
 
-La nube se elige con ``NEXORA_OS_CLOUD`` (nombre en clouds.yaml); por defecto
+La nube se elige con ``KONTROL_OS_CLOUD`` (nombre en clouds.yaml); por defecto
 la primera de ``~/.config/openstack/clouds.yaml``.
 """
 from __future__ import annotations

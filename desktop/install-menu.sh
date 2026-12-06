@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Añade Nexora al menú de aplicaciones del usuario (entrada .desktop + icono).
+# Añade Kontrol al menú de aplicaciones del usuario (entrada .desktop + icono).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -7,19 +7,19 @@ ROOT="$(cd "$HERE/.." && pwd)"
 
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
-LAUNCHER="$HERE/nexora-launch.sh"
+LAUNCHER="$HERE/kontrol-launch.sh"
 
-echo "== Nexora :: instalar en el menú de aplicaciones =="
+echo "== Kontrol :: instalar en el menú de aplicaciones =="
 
 chmod +x "$LAUNCHER" "$ROOT/run.sh" 2>/dev/null || true
 mkdir -p "$APPS"
 
-SRC_PNG="$HERE/nexora.png"   # icono rasterizado propio (preferente)
-SRC_SVG="$HERE/nexora.svg"   # icono vectorial de reserva
+SRC_PNG="$HERE/kontrol.png"   # icono rasterizado propio (preferente)
+SRC_SVG="$HERE/kontrol.svg"   # icono vectorial de reserva
 
 install_size() {
   local size="$1"
-  local out="$ICONS/${size}x${size}/apps/nexora.png"
+  local out="$ICONS/${size}x${size}/apps/kontrol.png"
   mkdir -p "$(dirname "$out")"
   if [ -f "$SRC_PNG" ]; then
     if command -v convert >/dev/null 2>&1; then
@@ -36,25 +36,25 @@ install_size() {
 
 if [ -f "$SRC_PNG" ]; then
   # Quita el SVG antiguo del tema para que no compita con el icono PNG.
-  rm -f "$ICONS/scalable/apps/nexora.svg"
+  rm -f "$ICONS/scalable/apps/kontrol.svg"
   for s in 512 256 128 64 48; do install_size "$s" || true; done
   echo "-> icono instalado (PNG en varios tamaños)"
 elif [ -f "$SRC_SVG" ]; then
   mkdir -p "$ICONS/scalable/apps"
-  cp "$SRC_SVG" "$ICONS/scalable/apps/nexora.svg"
+  cp "$SRC_SVG" "$ICONS/scalable/apps/kontrol.svg"
   for s in 256 128 64 48; do install_size "$s" || true; done
   echo "-> icono instalado (SVG + PNG)"
 fi
 
 # Entrada .desktop con la ruta real del lanzador.
-sed "s|__EXEC__|$LAUNCHER|g" "$HERE/nexora.desktop.in" > "$APPS/nexora.desktop"
-chmod 644 "$APPS/nexora.desktop"
+sed "s|__EXEC__|$LAUNCHER|g" "$HERE/kontrol.desktop.in" > "$APPS/kontrol.desktop"
+chmod 644 "$APPS/kontrol.desktop"
 
 # Refresca cachés del escritorio (sin fallar si no están las herramientas).
-command -v desktop-file-validate >/dev/null 2>&1 && desktop-file-validate "$APPS/nexora.desktop" || true
+command -v desktop-file-validate >/dev/null 2>&1 && desktop-file-validate "$APPS/kontrol.desktop" || true
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" 2>/dev/null || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$ICONS" 2>/dev/null || true
 
 echo
-echo "Hecho. Busca «Nexora» en el menú de aplicaciones."
+echo "Hecho. Busca «Kontrol» en el menú de aplicaciones."
 echo "(Si no aparece al momento, cierra y abre la sesión o reinicia el panel.)"

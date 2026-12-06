@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Instalador de Nexora: crea el entorno virtual y las dependencias de Python.
+# Instalador de Kontrol: crea el entorno virtual y las dependencias de Python.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-echo "== Nexora :: instalación =="
+echo "== Kontrol :: instalación =="
 
 # Dependencias del sistema recomendadas (Debian/Ubuntu). Se instalan con --deps.
 SYS_DEPS=(python3-venv python3-libvirt python3-psutil libvirt-clients lxc)
@@ -28,6 +28,6 @@ python -m pip install --upgrade pip >/dev/null
 python -m pip install -r requirements.txt
 
 echo
-echo "Listo. Arranca Nexora con:"
+echo "Listo. Arranca Kontrol con:"
 echo "    ./run.sh"
 echo "y abre http://127.0.0.1:8080 en el navegador."

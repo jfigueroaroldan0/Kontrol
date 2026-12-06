@@ -1,4 +1,4 @@
-"""Almacén SQLite de metadatos propios de Nexora.
+"""Almacén SQLite de metadatos propios de Kontrol.
 
 Guarda lo que los backends (KVM/Docker/LXC) no tienen de forma uniforme:
 módulo/asignatura, descripción, notas en Markdown y etiquetas de cada máquina.

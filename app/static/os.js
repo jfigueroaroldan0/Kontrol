@@ -1,8 +1,8 @@
-/* Nexora — OpenStack: instancias, redes, routers, grupos de seguridad, IPs
+/* Kontrol — OpenStack: instancias, redes, routers, grupos de seguridad, IPs
    flotantes, volúmenes, pares de claves e imágenes del proyecto. */
 (function () {
   "use strict";
-  var N = window.Nexora;
+  var N = window.Kontrol;
   if (!N) return;
   var api = N.api, esc = N.esc, toast = N.toast, svg = N.svg, ICON = N.ICON;
   function nf(id) { return document.getElementById(id); }
@@ -338,7 +338,7 @@
       // Si el navegador bloquea la ventana emergente, se ofrece el enlace para pulsarlo.
       var w = window.open(r.url, "_blank");
       if (w) { try { w.opener = null; } catch (e2) { /* nada */ } return; }
-      if (/NexoraApp/.test(navigator.userAgent)) return;   // la app de escritorio ya la abrió en el navegador
+      if (/KontrolApp/.test(navigator.userAgent)) return;   // la app de escritorio ya la abrió en el navegador
       modal({ title: "Consola web de " + osName(id),
         html: '<p class="muted" style="margin-top:0">Pulsa para abrir la consola (noVNC):</p><p><a class="tbtn primary" href="' + esc(r.url) +
           '" target="_blank" rel="noopener">Abrir consola</a></p><p class="mono muted" style="word-break:break-all;font-size:12px">' + esc(r.url) + "</p>" });
@@ -744,6 +744,6 @@
   function prefetch() {
     loadStatus().then(function (st) { if (st.connected) catalog().catch(function () {}); });
   }
-  window.NexoraOS = { render: render, console: openConsole, log: showLog, newServer: newServer, prefetch: prefetch };
+  window.KontrolOS = { render: render, console: openConsole, log: showLog, newServer: newServer, prefetch: prefetch };
   loadStatus();
 })();

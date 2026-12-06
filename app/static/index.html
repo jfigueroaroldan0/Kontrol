@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nexora</title>
+  <title>Kontrol</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/styles.css">
   <script>
     /* tema antes de pintar (sin parpadeo): claro por defecto, se recuerda la elección */
-    try { document.documentElement.setAttribute("data-theme", localStorage.getItem("nexora-theme") || "light"); }
+    try { document.documentElement.setAttribute("data-theme", localStorage.getItem("kontrol-theme") || localStorage.getItem("nexora-theme") || "light"); }
     catch (e) { document.documentElement.setAttribute("data-theme", "light"); }
   </script>
 </head>
@@ -21,7 +21,7 @@
   <aside class="rail">
     <div class="brand">
       <img class="logo" src="/logo.svg" alt="">
-      <b>Nexora</b><span class="env">local</span>
+      <b>Kontrol</b><span class="env">local</span>
     </div>
     <button class="tbtn primary railnew" id="btnnew">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
@@ -96,7 +96,7 @@
 
   <div class="main">
     <header class="topbar">
-      <span class="crumb">Nexora</span><span class="crumbsep">/</span>
+      <span class="crumb">Kontrol</span><span class="crumbsep">/</span>
       <h1 id="viewtitle">Máquinas</h1>
       <div class="spacer"></div>
     </header>

@@ -734,7 +734,7 @@ class KvmBackend(Backend):
             if mode == "cloud":
                 user_data = _cloud_user_data(hostname, username, password, ssh_key, packages)
                 meta_data = f"instance-id: {name}\nlocal-hostname: {hostname}\n"
-                tmp = tempfile.mkdtemp(prefix="nexora-ci-")
+                tmp = tempfile.mkdtemp(prefix="kontrol-ci-")
                 ud = os.path.join(tmp, "user-data")
                 md = os.path.join(tmp, "meta-data")
                 with open(ud, "w") as fh:

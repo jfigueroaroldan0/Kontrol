@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Desinstala Nexora.
+# Desinstala Kontrol.
 #   ./uninstall.sh           -> quita el menú, el icono y para el servidor (conserva el código)
 #   ./uninstall.sh --purge   -> además borra entorno virtual, datos y la propia carpeta del proyecto
 #   ./uninstall.sh --yes     -> no pregunta
@@ -8,8 +8,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/nexora"
-STATE="${XDG_STATE_HOME:-$HOME/.local/state}/nexora"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kontrol"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/kontrol"
 
 PURGE=0; ASSUME_YES=0
 for a in "$@"; do
@@ -32,7 +32,7 @@ confirm() {
   fi
 }
 
-echo "== Nexora :: desinstalación =="
+echo "== Kontrol :: desinstalación =="
 if [ "$PURGE" = 1 ]; then
   confirm "--purge borrará menú, icono, entorno, DATOS y la carpeta del proyecto. ¿Continuar?" \
     || { echo "Cancelado."; exit 1; }
@@ -46,9 +46,9 @@ else
 fi
 
 # 2) Quitar entrada de menú e iconos.
-rm -f "$APPS/nexora.desktop"
-rm -f "$ICONS/scalable/apps/nexora.svg"
-for s in 48 64 128 256; do rm -f "$ICONS/${s}x${s}/apps/nexora.png"; done
+rm -f "$APPS/kontrol.desktop"
+rm -f "$ICONS/scalable/apps/kontrol.svg"
+for s in 48 64 128 256; do rm -f "$ICONS/${s}x${s}/apps/kontrol.png"; done
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" 2>/dev/null || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$ICONS" 2>/dev/null || true
 echo "-> entrada de menú e icono eliminados"
@@ -60,10 +60,10 @@ if [ "$PURGE" = 1 ]; then
   echo "-> eliminando la carpeta del proyecto: $ROOT"
   cd /
   rm -rf "$ROOT"
-  echo "Nexora desinstalado por completo."
+  echo "Kontrol desinstalado por completo."
 else
   echo
-  echo "Nexora quitado del sistema (menú, icono y servidor)."
+  echo "Kontrol quitado del sistema (menú, icono y servidor)."
   echo "El código sigue en: $ROOT"
   echo "Para borrarlo TODO (entorno, datos y carpeta): ./uninstall.sh --purge"
 fi

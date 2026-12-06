@@ -1,4 +1,4 @@
-"""Nexora — API FastAPI y servidor estático."""
+"""Kontrol — API FastAPI y servidor estático."""
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +21,7 @@ from .backends.base import BackendError
 from .backends.manager import manager
 from .openstack_api import router as openstack_router
 
-app = FastAPI(title="Nexora", version=__version__)
+app = FastAPI(title="Kontrol", version=__version__)
 app.include_router(openstack_router)
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -190,7 +190,7 @@ def list_isos() -> list:
 
 @app.get("/api/ssh-key")
 def default_ssh_key() -> dict:
-    """Clave pública SSH del usuario que corre Nexora, para prerellenar el
+    """Clave pública SSH del usuario que corre Kontrol, para prerellenar el
     formulario de máquina nueva. Devuelve cadena vacía si no hay ninguna."""
     ssh_dir = Path.home() / ".ssh"
     candidates = ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"]
@@ -374,7 +374,7 @@ async def console(ws: WebSocket, machine_id: str) -> None:
     try:
         argv = manager.console_command(machine_id)
     except BackendError as exc:
-        await ws.send_text(f"\r\n[Nexora] {exc}\r\n")
+        await ws.send_text(f"\r\n[Kontrol] {exc}\r\n")
         await ws.close()
         return
 
