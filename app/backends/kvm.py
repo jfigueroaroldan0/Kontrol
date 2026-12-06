@@ -1,6 +1,7 @@
 """Backend KVM/QEMU vía libvirt."""
 from __future__ import annotations
 
+import os
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -184,6 +185,117 @@ class KvmBackend(Backend):
                     "port": graphics.get("port", ""),
                 }
             return data
+        finally:
+            conn.close()
+
+    # ---- borrado ---------------------------------------------------------
+    @staticmethod
+    def _disk_sources(dom) -> list[tuple[str, str, bool, bool]]:
+        """(ruta, dispositivo, es_cdrom, solo_lectura|compartido) de cada disco."""
+        out = []
+        try:
+            root = ET.fromstring(dom.XMLDesc(libvirt.VIR_DOMAIN_XML_INACTIVE))
+        except Exception:
+            return out
+        for disk in root.findall("devices/disk"):
+            s = disk.find("source")
+            p = (s.get("file") or s.get("dev") or "") if s is not None else ""
+            if not p:
+                continue
+            tgt = disk.find("target")
+            ro = disk.find("readonly") is not None or disk.find("shareable") is not None
+            out.append((p, tgt.get("dev") if tgt is not None else "", disk.get("device") == "cdrom", ro))
+        return out
+
+    @staticmethod
+    def _backing_chain(conn, path: str) -> list[str]:
+        """Ficheros base (backing) de un disco, siguiendo la cadena."""
+        chain: list[str] = []
+        seen = {path}
+        cur = path
+        for _ in range(16):
+            try:
+                xml = conn.storageVolLookupByPath(cur).XMLDesc(0)
+                b = ET.fromstring(xml).find("backingStore/path")
+            except Exception:
+                break
+            if b is None or not b.text or b.text in seen:
+                break
+            cur = b.text
+            seen.add(cur)
+            chain.append(cur)
+        return chain
+
+    def _delete_plan(self, conn, dom) -> dict[str, Any]:
+        name = dom.name()
+        others: set[str] = set()      # discos (y sus bases) de las demás máquinas
+        for od in conn.listAllDomains():
+            if od.name() == name:
+                continue
+            for p, _dev, _cd, _ro in self._disk_sources(od):
+                others.add(p)
+                others.update(self._backing_chain(conn, p))
+        delete, keep = [], []
+        for p, dev, cdrom, ro in self._disk_sources(dom):
+            item = {"path": p, "dev": dev}
+            if cdrom or p.lower().endswith(".iso"):
+                keep.append({**item, "why": "ISO / CD-ROM"})
+            elif ro:
+                keep.append({**item, "why": "disco compartido o de solo lectura"})
+            elif p in others:
+                keep.append({**item, "why": "lo usa otra máquina"})
+            elif not p.startswith("/") or p.startswith("/dev/"):
+                keep.append({**item, "why": "dispositivo del anfitrión"})
+            else:
+                delete.append(item)
+                for b in self._backing_chain(conn, p):
+                    keep.append({"path": b, "dev": "", "why": "imagen base (se conserva)"})
+        try:
+            nsnap = dom.snapshotNum(0)
+        except libvirt.libvirtError:
+            nsnap = 0
+        return {"name": name, "type": "kvm", "running": bool(dom.isActive()),
+                "delete": delete, "keep": keep, "snapshots": nsnap}
+
+    def delete_plan(self, name: str) -> dict[str, Any]:
+        conn = self._open(read_only=True)
+        try:
+            return self._delete_plan(conn, self._lookup(conn, name))
+        finally:
+            conn.close()
+
+    def delete_machine(self, name: str) -> dict[str, Any]:
+        conn = self._open()
+        try:
+            dom = self._lookup(conn, name)
+            plan = self._delete_plan(conn, dom)
+            if plan["running"]:
+                raise BackendError("Apaga la máquina antes de borrarla")
+            errors = []
+            for item in plan["delete"]:
+                try:
+                    vol = conn.storageVolLookupByPath(item["path"])
+                    vol.delete(0)
+                except libvirt.libvirtError:
+                    try:
+                        os.remove(item["path"])
+                    except FileNotFoundError:
+                        pass
+                    except OSError as exc:
+                        errors.append(f"{item['path']}: {exc}")
+            flags = (libvirt.VIR_DOMAIN_UNDEFINE_SNAPSHOTS_METADATA
+                     | libvirt.VIR_DOMAIN_UNDEFINE_MANAGED_SAVE
+                     | libvirt.VIR_DOMAIN_UNDEFINE_NVRAM)
+            for attempt in (flags, flags & ~libvirt.VIR_DOMAIN_UNDEFINE_NVRAM):
+                try:
+                    dom.undefineFlags(attempt)
+                    break
+                except libvirt.libvirtError as exc:
+                    last = exc
+            else:
+                raise BackendError(f"No se pudo eliminar la definición: {last}")
+            plan["errors"] = errors
+            return plan
         finally:
             conn.close()
 

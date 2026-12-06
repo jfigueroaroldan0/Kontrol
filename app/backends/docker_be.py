@@ -134,6 +134,34 @@ class DockerBackend(Backend):
         except Exception as exc:
             raise BackendError(str(exc))
 
+    def delete_plan(self, name: str) -> dict[str, Any]:
+        c = self._get(name)
+        keep, delete = [], [{"path": c.name, "dev": "contenedor"}]
+        for m in c.attrs.get("Mounts", []) or []:
+            if m.get("Type") == "volume" and len(m.get("Name", "")) == 64:
+                delete.append({"path": m["Name"][:12], "dev": "volumen anónimo"})
+            else:
+                keep.append({"path": m.get("Name") or m.get("Source", ""), "dev": m.get("Destination", ""),
+                             "why": "volumen con nombre" if m.get("Type") == "volume" else "carpeta del anfitrión"})
+        img = (c.attrs.get("Config") or {}).get("Image", "")
+        if img:
+            keep.append({"path": img, "dev": "", "why": "imagen (se conserva)"})
+        return {"name": c.name, "type": "docker", "running": c.status in ("running", "paused", "restarting"),
+                "delete": delete, "keep": keep, "snapshots": 0}
+
+    def delete_machine(self, name: str) -> dict[str, Any]:
+        plan = self.delete_plan(name)
+        if plan["running"]:
+            raise BackendError("Para el contenedor antes de borrarlo")
+        try:
+            self._get(name).remove(v=True)   # v=True: solo volúmenes anónimos
+        except BackendError:
+            raise
+        except Exception as exc:
+            raise BackendError(str(exc))
+        plan["errors"] = []
+        return plan
+
     def console_command(self, name: str) -> list[str]:
         # Shell dentro del contenedor (sh si no hay bash).
         return [

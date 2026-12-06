@@ -65,6 +65,16 @@ class Manager:
         type_, name = self._split_id(machine_id)
         self.backend(type_).action(name, op)
 
+    def delete_plan(self, machine_id: str) -> dict[str, Any]:
+        type_, name = self._split_id(machine_id)
+        return self.backend(type_).delete_plan(name)
+
+    def delete_machine(self, machine_id: str) -> dict[str, Any]:
+        type_, name = self._split_id(machine_id)
+        plan = self.backend(type_).delete_machine(name)
+        db.delete_meta(machine_id)
+        return plan
+
     def users(self, machine_id: str) -> list[dict[str, str]]:
         type_, name = self._split_id(machine_id)
         return self.backend(type_).users(name)

@@ -98,6 +98,14 @@ def get_meta(machine_id: str) -> dict[str, Any]:
     return _row_to_meta(row)
 
 
+def delete_meta(machine_id: str) -> None:
+    """Olvida proyecto, descripción, notas y etiquetas de una máquina borrada."""
+    with _lock:
+        conn = _connect()
+        conn.execute("DELETE FROM machine_meta WHERE id = ?", (machine_id,))
+        conn.commit()
+
+
 def all_meta() -> dict[str, dict[str, Any]]:
     with _lock:
         conn = _connect()

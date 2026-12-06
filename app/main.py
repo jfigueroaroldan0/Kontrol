@@ -142,6 +142,29 @@ def machine_action(machine_id: str, body: ActionBody) -> dict:
     return {"ok": True}
 
 
+@app.get("/api/machines/{machine_id}/delete-plan")
+def machine_delete_plan(machine_id: str) -> dict:
+    try:
+        return manager.delete_plan(machine_id)
+    except BackendError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except NotImplementedError:
+        raise HTTPException(status_code=501, detail="Este tipo de máquina no se puede borrar desde aquí")
+
+
+@app.delete("/api/machines/{machine_id}")
+def machine_delete(machine_id: str, confirm: str = "") -> dict:
+    _type, _, name = machine_id.partition(":")
+    if confirm != name:
+        raise HTTPException(status_code=400, detail="Confirma escribiendo el nombre exacto de la máquina")
+    try:
+        return manager.delete_machine(machine_id)
+    except BackendError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except NotImplementedError:
+        raise HTTPException(status_code=501, detail="Este tipo de máquina no se puede borrar desde aquí")
+
+
 @app.patch("/api/machines/{machine_id}")
 def machine_meta(machine_id: str, body: MetaBody) -> dict:
     fields = {k: v for k, v in body.model_dump().items() if v is not None}

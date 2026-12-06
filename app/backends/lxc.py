@@ -97,6 +97,24 @@ class LxcBackend(Backend):
         else:
             raise BackendError(f"Operación no soportada: {op}")
 
+    def delete_plan(self, name: str) -> dict[str, Any]:
+        info = self._info(name)
+        if not info:
+            raise BackendError(f"No existe el contenedor {name!r}")
+        snaps = [l for l in self._run("lxc-snapshot", "-n", name, "-L", check=False).splitlines()
+                 if l.strip() and "No snapshots" not in l]
+        return {"name": name, "type": "lxc", "running": self._state(info.get("state", "")) != STOP,
+                "delete": [{"path": f"/var/lib/lxc/{name}", "dev": "rootfs y configuración"}],
+                "keep": [], "snapshots": len(snaps)}
+
+    def delete_machine(self, name: str) -> dict[str, Any]:
+        plan = self.delete_plan(name)
+        if plan["running"]:
+            raise BackendError("Apaga el contenedor antes de borrarlo")
+        self._run("lxc-destroy", "-n", name, "-s")   # -s: también sus snapshots
+        plan["errors"] = []
+        return plan
+
     def console_command(self, name: str) -> list[str]:
         return self._argv("lxc-attach", "-n", name)
 

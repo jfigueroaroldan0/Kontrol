@@ -95,6 +95,14 @@ class Backend:
         raise NotImplementedError
 
     # Consola -------------------------------------------------------------
+    def delete_plan(self, name: str) -> dict[str, Any]:
+        """Qué se borraría y qué se conserva al borrar la máquina (sin tocar nada)."""
+        raise NotImplementedError
+
+    def delete_machine(self, name: str) -> dict[str, Any]:
+        """Borra la máquina (debe estar apagada). Devuelve el plan ejecutado."""
+        raise NotImplementedError
+
     def console_command(self, name: str) -> list[str]:
         """Devuelve el argv para abrir una consola interactiva de la máquina."""
         raise NotImplementedError
