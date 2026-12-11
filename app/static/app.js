@@ -79,19 +79,39 @@
   var netEditTarget = null;
   var currentMachine = null;   // ficha abierta ahora mismo
   var diskTarget = null;       // disco que se está redimensionando
+  var fichaId = null;          // id de la máquina cuya ficha está abierta
+  var baseView = "maquinas";   // vista que queda debajo de la ficha
   var pendingNetKey = null;    // red a resaltar al abrir la vista Redes
   var pendingOff = {};         // ids de máquinas que hemos mandado apagar (aún en marcha)
 
   // ---- navegación entre vistas ----------------------------------------
-  var VIEWS = ["maquinas", "proyectos", "topologia", "ficha", "redes", "consola", "openstack"];
+  var VIEWS = ["maquinas", "proyectos", "topologia", "ficha", "redes", "openstack"];
   var TITLES = { maquinas: "Máquinas", proyectos: "Proyectos", topologia: "Topología", ficha: "Ficha de máquina", redes: "Redes", consola: "Consola", openstack: "OpenStack" };
+  var shown = null;            // vista que se está viendo
+  // la consola es un cajón inferior común a todas las vistas
+  function setDock(on) {
+    nf("dock").classList.toggle("open", on);
+    nf("docktog").setAttribute("aria-expanded", on);
+    if (!on) return;
+    fillConsoleSelect();
+    setTimeout(function () { (mosaic ? sessions : [activeSession()]).forEach(function (x) { if (x) remeasureAndFit(x); }); }, 60);
+  }
+  function markRow() {
+    document.querySelectorAll("#mrows .unit").forEach(function (u) { u.classList.toggle("sel", !!fichaId && u.getAttribute("data-id") === fichaId); });
+    document.querySelectorAll("#sidetree .nav").forEach(function (u) { u.classList.toggle("sel", u.getAttribute("data-tree") === fichaId); });
+  }
   function show(v) {
+    if (v === "consola") { setDock(true); return; }   // la consola vive abajo, no es una vista
     if (VIEWS.indexOf(v) < 0) v = "maquinas";
+    var changed = v !== shown; shown = v;
+    if (v !== "ficha") { baseView = v; fichaId = null; markRow(); }
+    document.getElementById("fichaclose").setAttribute("data-view", baseView);
     document.querySelectorAll("section.view").forEach(function (s) {
-      s.hidden = s.getAttribute("data-view") !== v;
+      var sv = s.getAttribute("data-view");
+      s.hidden = sv !== v;
     });
     document.querySelectorAll(".nav[data-view]").forEach(function (n) {
-      n.setAttribute("aria-current", n.getAttribute("data-view") === v ? "true" : "false");
+      n.setAttribute("aria-current", v !== "ficha" && n.getAttribute("data-view") === v ? "true" : "false");
     });
     var t = document.getElementById("viewtitle");
     if (TITLES[v]) t.textContent = TITLES[v];
@@ -99,9 +119,8 @@
     if (v === "proyectos") renderProjects();
     if (v === "topologia") { renderTopology(); loadTopology(); }
     if (v === "redes") loadNetworks();
-    if (v === "consola") fillConsoleSelect();
     if (v === "openstack" && window.KontrolOS) window.KontrolOS.render();
-    window.scrollTo(0, 0);
+    if (changed) document.getElementById("main").scrollTop = 0;
   }
   document.addEventListener("click", function (e) {
     var el = e.target.closest && e.target.closest("[data-view]");
@@ -110,11 +129,20 @@
     if (soon) { toast(soon.getAttribute("data-soon")); }
   });
 
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && location.hash === "#ficha" && !document.querySelector(".modal:not([hidden])") &&
+      !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) show(baseView);
+  }, true);   // en captura: antes de que un diálogo abierto se cierre con la misma tecla
+
   // ---- máquinas: carga y render ---------------------------------------
+  // confirmación de borrado: basta con escribir sí o no
+  function isYes(v) { return /^s[ií]$/i.test((v || "").trim()); }
+  function isNo(v) { return /^no$/i.test((v || "").trim()); }
+
   function moduleSelect(current) {
     var opts = modules.map(function (m) { return m.name; });
     var html = '<select class="modsel" aria-label="Proyecto">';
-    html += '<option value=""' + (!current ? " selected" : "") + ">— sin proyecto —</option>";
+    html += '<option value=""' + (!current ? " selected" : "") + ">Sin proyecto</option>";
     opts.forEach(function (name) {
       html += "<option" + (name === current ? " selected" : "") + ">" + esc(name) + "</option>";
     });
@@ -122,39 +150,178 @@
     return html;
   }
 
-  function renderRows() {
-    var tbody = document.getElementById("mrows");
-    tbody.innerHTML = machines.map(function (m) {
-      // Si pedimos apagarla y aún figura en marcha, la tratamos como apagada:
-      // así desaparece del filtro «Encendidas» sin esperar a que termine.
-      if (pendingOff[m.id] && m.state !== "run") delete pendingOff[m.id];
-      var shuttingDown = !!pendingOff[m.id] && m.state === "run";
-      var effState = shuttingDown ? "stop" : m.state;
-      var t = ty(m.type), s = st(effState);
-      var dotTitle = shuttingDown ? "apagándose…" : s[1];
-      var search = [m.name, m.ip, m.description, m.module, (m.tags || []).join(" ")].join(" ").toLowerCase();
-      var playStop = shuttingDown
-        ? '<span class="apagando">apagándose…</span>'
-        : (m.state === "run"
-          ? '<button class="iact" title="Apagar" data-act="stop">' + svg(ICON.stop) + "</button>" +
-            '<button class="iact" title="Reiniciar" data-act="reboot">' + svg(ICON.reboot) + "</button>"
-          : '<button class="iact" title="Arrancar" data-act="start">' + svg(ICON.play) + "</button>");
-      return '<tr data-id="' + esc(m.id) + '" data-type="' + esc(m.type) + '" data-state="' + esc(effState) +
-        '" data-module="' + esc(m.module || "") + '" data-search="' + esc(search) + '">' +
-        '<td><div class="mbig"><span class="sdot ' + s[2] + '" title="' + dotTitle + '"></span>' + esc(m.name) + "</div></td>" +
-        '<td><span class="badge ' + t[0] + '">' + t[1] + "</span></td>" +
-        '<td class="num">' + esc(m.vcpus) + "</td>" +
-        '<td class="num">' + esc(m.memory) + "</td>" +
-        '<td class="mono">' + esc(m.ip) + "</td>" +
-        '<td><span class="modcell">' + moduleSelect(m.module) + "</span></td>" +
-        '<td class="mdesc" title="' + esc(m.description || "") + '">' + esc(m.description || "") + "</td>" +
-        '<td><div class="rowacts">' + playStop +
-        '<button class="iact" title="Consola" data-act="console">' + svg(ICON.term) + "</button>" +
-        (effState === "stop" ? '<button class="iact danger" title="Borrar máquina" data-delmachine="' + esc(m.id) + '">' + svg(ICON.trash) + "</button>" : "") +
-        "</div></td>" +
-        "</tr>";
+  // ---- lista lateral de máquinas e inicio
+  var hostm = null;        // últimas métricas del anfitrión
+  var cloudRam = null;     // [usado, límite] en GiB de la cuota de OpenStack
+  var picked = {};         // máquinas marcadas para actuar sobre varias
+  var STEEL = "#a6b7c1";   // pintura de las que no tienen proyecto
+
+  function r1(n) { return Math.round(n * 10) / 10; }
+  function ramOf(m) {
+    var x = /^([\d.]+)\s*(GiB|MiB)/.exec(String(m.memory || ""));
+    return x ? parseFloat(x[1]) / (x[2] === "MiB" ? 1024 : 1) : 0;
+  }
+  function paintOf(m) {
+    var p = m.module && modules.filter(function (x) { return x.name === m.module; })[0];
+    return p && /^#[0-9a-f]{6}$/i.test(p.color || "") ? p.color : STEEL;
+  }
+  // tinta legible sobre la pintura
+  function inkOn(hex) {
+    var l = [1, 3, 5].map(function (i) { var c = parseInt(hex.substr(i, 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+    return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2] > 0.2 ? "#0a1826" : "#ffffff";
+  }
+  function paintStyle(m) { var c = paintOf(m); return "--paint:" + c + ";--on:" + inkOn(c); }
+  function effState(m) { return pendingOff[m.id] && m.state === "run" ? "stop" : m.state; }
+  // RAM libre estimada: lo que usa ahora el equipo o lo reservado por lo encendido, lo que sea mayor
+  function ramFree() {
+    if (!hostm || !hostm.available) return null;
+    var on = machines.reduce(function (a, m) { return a + (m.type !== "openstack" && effState(m) === "run" ? ramOf(m) : 0); }, 0);
+    return hostm.mem_total_gib - Math.max(hostm.mem_used_gib, on);
+  }
+
+  function isOn(m) { var e = effState(m); return e === "run" || e === "pause"; }
+  function ip4(m) { return /\d/.test(m.ip || "") ? String(m.ip).split(/[ ,]/)[0] : ""; }
+  function rowActs(m) {
+    var off = pendingOff[m.id] && m.state === "run";
+    return (off ? "" : m.state === "run"
+      ? '<button class="iact" title="Apagar" data-act="stop">' + svg(ICON.stop) + "</button>" +
+        '<button class="iact" title="Reiniciar" data-act="reboot">' + svg(ICON.reboot) + "</button>"
+      : '<button class="iact go" title="Arrancar" data-act="start">' + svg(ICON.play) + "</button>") +
+      '<button class="iact" title="Consola" data-act="console">' + svg(ICON.term) + "</button>" +
+      (effState(m) === "stop" ? '<button class="iact danger" title="Borrar máquina" data-delmachine="' + esc(m.id) + '">' + svg(ICON.trash) + "</button>" : "");
+  }
+  function unitAttrs(m) {
+    var search = [m.name, m.ip, m.description, m.module, (m.tags || []).join(" ")].join(" ").toLowerCase();
+    return ' data-id="' + esc(m.id) + '" data-type="' + esc(m.type) + '" data-state="' + esc(effState(m)) + '" data-module="' + esc(m.module || "") + '" data-search="' + esc(search) + '" style="' + paintStyle(m) + '"';
+  }
+  function stateText(m) { return pendingOff[m.id] && m.state === "run" ? "apagándose…" : st(m.state)[1]; }
+  function machineRow(m) {
+    var t = ty(m.type), ip = ip4(m), s = pendingOff[m.id] && m.state === "run" ? st("stop") : st(m.state);
+    return '<article class="unit mrow u-' + esc(effState(m)) + '" tabindex="0" title="' + esc([m.name, m.description].filter(Boolean).join(" · ")) + '"' + unitAttrs(m) + ">" +
+      '<button class="u-pick" aria-pressed="' + !!picked[m.id] + '" title="Marcar para actuar sobre varias" aria-label="Marcar ' + esc(m.name) + '"></button>' +
+      '<div class="h-n"><b>' + esc(m.name) + '</b><span>' + t[1] + (ramOf(m) ? " · " + esc(m.memory) : "") + (/^\d/.test(m.vcpus) ? " · " + esc(m.vcpus) + " vCPU" : "") + "</span></div>" +
+      '<span class="pill ' + s[0] + '"><span class="dot"></span>' + esc(stateText(m)) + "</span>" +
+      '<div class="ipcell">' + (ip ? '<button class="u-ip mono" data-copy="' + esc(ip) + '" title="Copiar IP">' + esc(ip) + '</button><button class="u-ip mono" data-copy="ssh ' + esc(ip) + '" title="Copiar el comando ssh">ssh</button>' : '<span class="u-ip none">sin IP</span>') + "</div>" +
+      '<span class="modcell">' + moduleSelect(m.module) + '</span><div class="rowacts">' + rowActs(m) + "</div></article>";
+  }
+
+  // ---- gráficas: muestras reales de la última hora, guardadas en el navegador
+  var HKEY = "kontrol-muestras", hist = [];
+  try { hist = JSON.parse(localStorage.getItem(HKEY)) || []; } catch (e) {}
+  function sample(mt, run) {
+    var now = Date.now();
+    hist = hist.filter(function (x) { return now - x.t < 3600000 && x.t <= now; });
+    var last = hist[hist.length - 1];
+    if (last && now - last.t < 4000) hist.pop();   // recargas seguidas: solo la última
+    hist.push({ t: now, cpu: mt.cpu_percent, mem: mt.mem_percent, disk: mt.disk_percent, run: run });
+    try { localStorage.setItem(HKEY, JSON.stringify(hist)); } catch (e) {}
+  }
+  function curve(p) {
+    return p.map(function (q, i) {
+      if (!i) return "M" + q[0] + " " + q[1];
+      var o = p[i - 1], mx = r1((o[0] + q[0]) / 2);
+      return "C" + mx + " " + o[1] + " " + mx + " " + q[1] + " " + q[0] + " " + q[1];
     }).join("");
-    applyFilters();
+  }
+  function area(id, pts, h, color) {
+    if (pts.length < 2) return "";
+    var c = curve(pts);
+    return '<path d="' + c + "L" + pts[pts.length - 1][0] + " " + h + "L" + pts[0][0] + " " + h + 'Z" fill="url(#' + id + ')"/><path d="' + c + '" fill="none" stroke="' + color + '" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+  }
+  function grad(id, color) { return '<linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + color + '" stop-opacity=".32"/><stop offset="1" stop-color="' + color + '" stop-opacity="0"/></linearGradient>'; }
+  function spark(k, color, span) {
+    var d = hist.slice(-60).map(function (x) { return x[k]; });
+    if (d.length === 1) d.push(d[0]);   // recién abierto: línea plana con el valor actual
+    if (!d.length) return '<svg class="spark"></svg>';
+    var lo = Math.min.apply(null, d), hi = Math.max.apply(null, d), mid = (lo + hi) / 2;
+    if (hi - lo < span) { lo = mid - span / 2; hi = mid + span / 2; }
+    var pts = d.map(function (v, i) { return [r1(i * 200 / (d.length - 1)), r1(40 - (v - lo) * 34 / (hi - lo))]; });
+    return '<svg class="spark" viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true"><defs>' + grad("sp-" + k, color) + "</defs>" + area("sp-" + k, pts, 44, color) + "</svg>";
+  }
+  function kpi(lbl, val, unit, sub, icon, k, color, span) {
+    return '<article class="kpi" style="--c:' + color + '"><div class="k-h"><span>' + lbl + '</span><i>' + svg(icon) + "</i></div><b>" + val + (unit ? "<small>" + unit + "</small>" : "") + "</b><p>" + sub + "</p>" + spark(k, color, span) + "</article>";
+  }
+  function activity() {
+    var now = Date.now(), t0 = hist.length ? hist[0].t : now, win = Math.max(15000, now - t0), from = now - win;
+    var top = Math.max.apply(null, [10].concat(hist.map(function (x) { return Math.max(x.cpu, x.mem); })));
+    top = [10, 20, 40, 60, 80, 100].filter(function (v) { return v >= top; })[0] || 100;
+    function serie(k, color) {
+      var runs = [], cur = [];
+      hist.forEach(function (x, i) {
+        if (i && x.t - hist[i - 1].t > 150000) { runs.push(cur); cur = []; }   // hueco: la aplicación estaba cerrada
+        cur.push([r1((x.t - from) * 600 / win), r1(200 - x[k] * 200 / top)]);
+      });
+      if (hist.length === 1) cur.unshift([0, cur[0][1]]);
+      runs.push(cur);
+      return "<defs>" + grad("ac-" + k, color) + "</defs>" + runs.map(function (p) { return area("ac-" + k, p, 200, color); }).join("");
+    }
+    function hh(t) { return new Date(t).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" }); }
+    var last = hist[hist.length - 1];
+    return '<section class="panel activity"><div class="p-h"><div><h3>Actividad del equipo</h3><p>' + (last && now - t0 > 60000 ? "Últimos " + Math.round((now - t0) / 60000) + " minutos" : "Empezando a tomar muestras") + '</p></div><div class="legend"><span style="--c:var(--green)">CPU</span><span style="--c:var(--blue)">Memoria</span></div></div>' +
+      '<div class="plot"><div class="ys">' + [1, .75, .5, .25, 0].map(function (f) { return "<span>" + top * f + " %</span>"; }).join("") + '</div><div class="pl"><svg viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="CPU y memoria de la última hora">' + serie("mem", "var(--blue)") + serie("cpu", "var(--green)") + '</svg></div><div class="xs">' +
+      [0, .25, .5, .75, 1].map(function (f) { return "<span>" + hh(from + win * f) + "</span>"; }).join("") + "</div></div></section>";
+  }
+  // Memoria del equipo: un arco por cada máquina encendida, del color de su proyecto
+  function ramBar(here) {
+    if (!hostm || !hostm.available) return "";
+    var tot = hostm.mem_total_gib, free = ramFree(), sum = here.reduce(function (a, m) { return a + ramOf(m); }, 0), sys = Math.max(0, hostm.mem_used_gib - sum);
+    var scale = Math.max(tot, sum + sys), at = 0, arcs = "", rows = "";
+    function arc(cls, color, v) {
+      var p = v * 100 / scale;
+      arcs += '<circle class="' + cls + '" cx="60" cy="60" r="48" pathLength="100" stroke="' + color + '" stroke-dasharray="' + Math.max(0.3, p - 0.9) + ' 100" stroke-dashoffset="' + -at + '"/>'; at += p;
+    }
+    function row(color, name, v) { rows += '<li><i style="background:' + color + '"></i><span>' + esc(name) + "</span><b>" + r1(v) + " GiB</b></li>"; }
+    if (sys) { arc("", "var(--blue)", sys); row("var(--blue)", "Sistema", sys); }
+    here.filter(ramOf).forEach(function (m) { arc("", paintOf(m), ramOf(m)); row(paintOf(m), m.name, ramOf(m)); });
+    row("var(--surface-3)", "Libre", Math.max(0, free));
+    return '<section class="panel ram board b-host" data-total="' + tot + '" data-used="' + (tot - free) + '"><div class="p-h"><div><h3>Memoria</h3><p data-loadmsg>' + r1(free) + " GiB libres de " + r1(tot) + "</p></div></div>" +
+      '<div class="ringbox"><div class="donut"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="48"/>' + arcs + '<circle class="ghost" data-scale="' + scale + '" cx="60" cy="60" r="48" pathLength="100" stroke-dashoffset="' + -at + '"/></svg><div><b>' + Math.round((tot - free) * 100 / tot) + ' %</b><span>en uso</span></div></div><ul>' + rows + "</ul></div>" +
+      (cloudRam && cloudRam[1] > 0 ? '<p class="cloudnote">OpenStack: ' + r1(cloudRam[0]) + " de " + r1(cloudRam[1]) + " GiB de tu cuota de memoria.</p>" : "") + "</section>";
+  }
+  function homeHtml() {
+    var here = machines.filter(function (m) { return isOn(m) && m.type !== "openstack"; });
+    var run = machines.filter(function (m) { return m.state === "run"; }).length, h = hostm;
+    if (!h || !h.available) return "";
+    return '<div class="dash kpis">' +
+      kpi("Máquinas encendidas", run, "de " + machines.length, modules.length + (modules.length === 1 ? " proyecto" : " proyectos"), '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>', "run", "var(--green)", 4) +
+      kpi("CPU", h.cpu_percent, "%", h.cpu_count + " núcleos · carga " + h.load1, ICON.cpu, "cpu", "var(--teal)", 10) +
+      kpi("Memoria", h.mem_used_gib, "GiB", "de " + h.mem_total_gib + " GiB · " + Math.round(h.mem_percent) + " %", '<rect x="2" y="7" width="20" height="10" rx="1.5"/><path d="M6 17v3M10 17v3M14 17v3M18 17v3M7 10.5v3M12 10.5v3M17 10.5v3"/>', "mem", "var(--blue)", 10) +
+      kpi("Disco", h.disk_used_gib, "GiB", "de " + h.disk_total_gib + " GiB · " + Math.round(h.disk_percent) + " %", '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>', "disk", "var(--amber)", 10) +
+      '</div><div class="dash two">' + activity() + ramBar(here) + "</div>";
+  }
+  function homeProjects() {
+    return '<div class="p-h"><div><h3>Proyectos</h3><p>Empezar a trabajar en…</p></div></div>' + modules.map(function (p) {
+      var ms = machines.filter(function (m) { return m.module === p.name; }), o = ms.filter(function (m) { return effState(m) === "run"; });
+      var need = ms.reduce(function (a, m) { return a + (isOn(m) || m.type === "openstack" ? 0 : ramOf(m)); }, 0);
+      return '<article class="goal" style="' + paintStyle({ module: p.name }) + '"><div class="g-h"><button class="l-n" data-hp="open" data-name="' + esc(p.name) + '">' + esc(p.name) + "</button><span>" + (ms.length ? o.length + " de " + ms.length : "vacío") + '</span></div><div class="gbar"><i style="width:' + (ms.length ? o.length * 100 / ms.length : 0) + '%"></i></div><div class="g-f"><span>' +
+        (ms.length ? (need ? "Faltan " + r1(need) + " GiB por encender" : "Todo encendido") : "Sin máquinas todavía") + "</span>" +
+        (ms.length && o.length < ms.length ? '<button class="tbtn sm" data-hp="start" data-name="' + esc(p.name) + '">Encender</button>' : "") +
+        (o.length ? '<button class="tbtn sm" data-hp="console" data-name="' + esc(p.name) + '">Consolas</button><button class="tbtn sm" data-hp="stop" data-name="' + esc(p.name) + '">Apagar</button>' : "") +
+        (ms.length ? "" : '<button class="tbtn sm" data-hp="open" data-name="' + esc(p.name) + '">Ver proyecto</button>') + "</div></article>";
+    }).join("");
+  }
+  // barra lateral: las encendidas cuelgan de Inicio, para saltar entre fichas
+  function renderTree(on) {
+    nf("sidetree").hidden = !on.length;
+    nf("sidetree").innerHTML = on.map(function (m) {
+      return '<button class="nav' + (m.id === fichaId ? " sel" : "") + '" data-tree="' + esc(m.id) + '" title="Ficha de ' + esc(m.name) + '"><span class="t">' + esc(m.name) + '</span><span class="sdot ' + st(effState(m))[2] + '"></span></button>';
+    }).join("");
+  }
+  nf("sidetree").addEventListener("click", function (e) { var b = e.target.closest("[data-tree]"); if (b) openFicha(b.getAttribute("data-tree")); });
+
+  function renderRows() {
+    var act = document.activeElement, box = act && act.closest ? act.closest("#mrows") : null;
+    var focused = box && act.classList.contains("unit") ? act.getAttribute("data-id") : null;
+    machines.forEach(function (m) { if (pendingOff[m.id] && m.state !== "run") delete pendingOff[m.id]; });
+    var live = machines.map(function (m) { return m.id; });
+    Object.keys(picked).forEach(function (id) { if (live.indexOf(id) < 0) delete picked[id]; });
+    var on = machines.filter(isOn), off = machines.filter(function (m) { return !isOn(m); });
+    nf("mrows").innerHTML = (on.length ? '<h4 class="s-h">Encendidas<span>' + on.length + "</span></h4>" + on.map(machineRow).join("") : "") +
+      (off.length ? '<h4 class="s-h">Apagadas<span>' + off.length + "</span></h4>" + off.map(machineRow).join("") : "");
+    nf("home").innerHTML = homeHtml(); nf("homeproj").innerHTML = homeProjects(); renderTree(on);
+    applyFilters(); markRow();
+    if (focused) { var fu = box.querySelector('.unit[data-id="' + CSS.escape(focused) + '"]'); if (fu) fu.focus({ preventScroll: true }); }
+    document.dispatchEvent(new Event("kontrol:rows"));
   }
 
   function renderCounts(metrics) {
@@ -164,50 +331,25 @@
     var dk = machines.filter(function (m) { return m.type === "docker"; }).length;
     var lx = machines.filter(function (m) { return m.type === "lxc"; }).length;
     document.getElementById("navcount").textContent = total;
-    var engines = (kvm ? 1 : 0) + (dk ? 1 : 0) + (lx ? 1 : 0) +
-      (machines.some(function (m) { return m.type === "openstack"; }) ? 1 : 0);
-    nf("maqsub").textContent = total + (total === 1 ? " máquina" : " máquinas") + " en " + engines +
-      (engines === 1 ? " motor" : " motores") + " · " + run + (run === 1 ? " encendida" : " encendidas");
+    var asig = machines.reduce(function (acc, m) { return acc + (m.type === "openstack" ? 0 : ramOf(m)); }, 0);
+    var mt = metrics && metrics.available ? metrics.mem_total_gib : 0;
+    nf("maqsub").textContent = run + " de " + total + " máquinas encendidas" + (mt && asig > mt ? " · encenderlas todas pide " + r1(asig) + " GiB y solo hay " + r1(mt) : "");
     var osn = machines.filter(function (m) { return m.type === "openstack"; }).length;
     var cnt = { all: total, kvm: kvm, docker: dk, lxc: lx, openstack: osn };
     document.querySelectorAll("#tipofilter [data-cnt]").forEach(function (s) { s.textContent = cnt[s.getAttribute("data-cnt")]; });
     renderRailProjects();
+    nf("sbinfo").textContent = run + " de " + total + (total === 1 ? " máquina encendida" : " máquinas encendidas");
 
-    var el = document.getElementById("maqmetrics");
     var host = nf("railhost");
-    function tile(lbl, val, unit, pct, color, foot, warn) {
-      return '<div class="tile"><div class="lbl">' + lbl + "</div>" +
-        '<div class="big num">' + val + "<small>" + unit + "</small></div>" +
-        '<div class="meter"><i style="width:' + Math.max(0, Math.min(pct, 100)) + "%;background:" + color + '"></i></div>' +
-        '<div class="foot' + (warn ? " warn" : "") + '">' + foot + "</div></div>";
-    }
-    var html = tile("Encendidas", run, "de " + total, total ? run * 100 / total : 0, "var(--ok)",
-      (total - run) + (total - run === 1 ? " apagada" : " apagadas"));
-    if (!metrics || !metrics.available) { el.innerHTML = html; host.hidden = true; return; }
-    // RAM configurada en todas las máquinas (las que no tienen límite no cuentan)
-    var asig = machines.reduce(function (acc, m) {
-      if (m.type === "openstack") return acc;   // las instancias de la nube no gastan RAM de este equipo
-      var mm = /^([\d.]+)\s*(GiB|MiB)/.exec(String(m.memory || ""));
-      return acc + (mm ? parseFloat(mm[1]) / (mm[2] === "MiB" ? 1024 : 1) : 0);
-    }, 0);
-    var tot = metrics.mem_total_gib, asigPct = tot ? asig * 100 / tot : 0;
-    var libre = tot - asig, over = asigPct > 85;
-    html +=
-      tile("CPU del anfitrión", metrics.cpu_percent, "% · " + metrics.cpu_count + " núcleos", metrics.cpu_percent,
-        metrics.cpu_percent > 85 ? "var(--crit)" : "var(--ink-3)", "carga 1m · " + metrics.load1) +
-      tile("RAM del anfitrión", metrics.mem_used_gib, "/ " + tot + " GiB", metrics.mem_percent,
-        metrics.mem_percent > 85 ? "var(--crit)" : "var(--ink-3)", (Math.round((tot - metrics.mem_used_gib) * 10) / 10) + " GiB libres") +
-      tile("RAM asignada", Math.round(asig * 10) / 10, "/ " + tot + " GiB", asigPct,
-        asigPct > 100 ? "var(--crit)" : (over ? "var(--warn)" : "var(--ink-3)"),
-        libre < 0 ? "Encender todo no cabe: faltan " + (Math.round(-libre * 10) / 10) + " GiB"
-          : "Encender todo dejaría " + (Math.round(libre * 10) / 10) + " GiB libres", over);
-    el.innerHTML = html;
-
+    hostm = metrics;
+    if (metrics && metrics.available) sample(metrics, run);
+    if (!metrics || !metrics.available) { host.hidden = true; return; }
+    var tot = metrics.mem_total_gib;
     function hrow(lbl, val, pct) {
       return '<div class="rh-r"><div class="rh-l"><span>' + lbl + "</span><b>" + val + "</b></div>" +
         '<div class="meter"><i style="width:' + Math.min(pct, 100) + '%"></i></div></div>';
     }
-    host.innerHTML = '<div class="rh-h">Anfitrión<span>' + metrics.cpu_count + " núcleos</span></div>" +
+    host.innerHTML = '<div class="rh-h">Este equipo<span>' + metrics.cpu_count + " núcleos</span></div>" +
       hrow("CPU", metrics.cpu_percent + " %", metrics.cpu_percent) +
       hrow("RAM", metrics.mem_used_gib + " / " + tot + " GiB", metrics.mem_percent) +
       hrow("Disco", Math.round(metrics.disk_used_gib) + " / " + Math.round(metrics.disk_total_gib) + " GiB", metrics.disk_percent);
@@ -224,14 +366,17 @@
     renderRailProjects();
   }
 
-  // Proyectos en la barra lateral: al pulsar uno se filtra la lista de máquinas
+  // Pestañas de proyecto sobre la lista: al pulsar uno se filtra la lista de máquinas
   function renderRailProjects() {
     var cur = nf("modulosel").value;
-    nf("railprojects").innerHTML = modules.map(function (p) {
-      var n = machines.filter(function (m) { return m.module === p.name; }).length;
-      return '<button class="nav proj" data-proj="' + esc(p.name) + '" aria-current="' + (cur === p.name ? "true" : "false") + '">' +
-        '<span class="pdot" style="background:' + esc(p.color || "var(--ink-3)") + '"></span>' +
-        '<span class="t">' + esc(p.name) + '</span><span class="count">' + (n || "") + "</span></button>";
+    var items = [{ key: "all", name: "Todos", n: machines.length }].concat(modules.map(function (p) {
+      return { key: p.name, name: p.name, color: p.color || "var(--ink-3)",
+        n: machines.filter(function (m) { return m.module === p.name; }).length };
+    }), [{ key: "__none__", name: "Sin proyecto", n: machines.filter(function (m) { return !m.module; }).length }]);
+    nf("railprojects").innerHTML = items.map(function (p) {
+      return '<button class="ptab" data-proj="' + esc(p.key) + '" aria-pressed="' + (cur === p.key ? "true" : "false") + '">' +
+        (p.color ? '<span class="pdot" style="background:' + esc(p.color) + '"></span>' : "") +
+        '<span class="t">' + esc(p.name) + '</span><span class="count">' + (p.n || "") + "</span></button>";
     }).join("");
   }
 
@@ -240,7 +385,11 @@
       var results = await Promise.all([api("/api/machines"), api("/api/metrics").catch(function () { return null; })]);
       machines = results[0] || [];
       renderCounts(results[1]);
+      if (machines.some(function (m) { return m.type === "openstack"; })) {
+        api("/api/openstack/overview").then(function (q) { if (q && q.ram_mib) { var first = !cloudRam; cloudRam = [(q.ram_mib[0] || 0) / 1024, (q.ram_mib[1] || 0) / 1024]; if (first) renderRows(); } }).catch(function () {});
+      }
       renderRows();
+      fillConsoleSelect();
       renderProjects();
       if (!nf("topoboard").closest("section").hidden) renderTopology();
     } catch (e) {
@@ -255,13 +404,12 @@
     return b ? b.getAttribute("data-k") : "all";
   }
   function applyFilters() {
-    var tbody = document.getElementById("mrows");
     var q = (document.getElementById("maqsearch").value || "").trim().toLowerCase();
     var est = document.getElementById("estadosel").value;
     var tip = activeChip("tipofilter");
     var mod = nf("modulosel").value || "all";
     var shown = 0;
-    tbody.querySelectorAll("tr").forEach(function (tr) {
+    document.querySelectorAll("#mrows .unit").forEach(function (tr) {
       var okQ = !q || (tr.getAttribute("data-search") || "").indexOf(q) >= 0;
       var okE = est === "all" || tr.getAttribute("data-state") === est;
       var okT = tip === "all" || tr.getAttribute("data-type") === tip;
@@ -271,6 +419,11 @@
       tr.hidden = !vis; if (vis) shown++;
     });
     document.getElementById("maqempty").hidden = shown > 0;
+    document.querySelectorAll("#mrows .s-h").forEach(function (h) {     // títulos sin filas a la vista
+      var n = h.nextElementSibling, any = false;
+      while (n && n.classList.contains("unit")) { if (!n.hidden) any = true; n = n.nextElementSibling; }
+      h.hidden = !any;
+    });
   }
   function wireChips(id) {
     document.getElementById(id).addEventListener("click", function (e) {
@@ -278,6 +431,23 @@
       this.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
       applyFilters();
     });
+  }
+
+  function togglePick(id) {
+    if (picked[id]) delete picked[id]; else picked[id] = true;
+    document.querySelectorAll(".unit").forEach(function (u) {
+      var pk = u.querySelector(".u-pick"); if (pk) pk.setAttribute("aria-pressed", !!picked[u.getAttribute("data-id")]);
+    });
+    document.dispatchEvent(new Event("kontrol:rows"));
+  }
+  function copyText(t) {
+    var ok = function () { toast("Copiado: " + t, "ok"); };
+    var old = function () {                   // respaldo para la ventana WebKit
+      var ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select();
+      var done = false; try { done = document.execCommand("copy"); } catch (e) {}
+      ta.remove(); if (done) ok(); else toast("No se pudo copiar " + t, "err");
+    };
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(ok, old); else old();
   }
 
   // ---- acciones sobre filas -------------------------------------------
@@ -290,6 +460,8 @@
       if (op === "stop" || op === "forceoff") { pendingOff[id] = true; renderRows(); }
       else if (op === "start" || op === "reboot") { delete pendingOff[id]; }
       setTimeout(loadMachines, 600);
+      // si su ficha está abierta (y no se están editando las notas), se refresca
+      setTimeout(function () { if (fichaId === id && !nf("meta-desc")) openFicha(id); }, 800);
     } catch (e) {
       toast("Error: " + e.message, "err");
     }
@@ -303,22 +475,25 @@
       if (m) m.module = value;
       toast("Proyecto actualizado", "ok");
       renderProjects();
-      applyFilters();
+      renderRows(); renderRailProjects();
     } catch (e) {
       toast("Error: " + e.message, "err");
     }
   }
 
-  document.getElementById("mrows").addEventListener("change", function (e) {
-    var sel = e.target.closest(".modsel"); if (!sel) return;
-    var tr = e.target.closest("tr");
+  var port = document.querySelector(".app");
+  port.addEventListener("change", function (e) {
+    var sel = e.target.closest(".modsel"), tr = e.target.closest(".unit"); if (!sel || !tr) return;
     tr.setAttribute("data-module", sel.value);
     patchModule(tr.getAttribute("data-id"), sel.value);
   });
-  document.getElementById("mrows").addEventListener("click", function (e) {
+  port.addEventListener("click", function (e) {
     if (e.target.closest(".modsel")) return;
-    var tr = e.target.closest("tr"); if (!tr) return;
+    var tr = e.target.closest(".unit"); if (!tr) return;
     var id = tr.getAttribute("data-id");
+    var cp = e.target.closest("[data-copy]");
+    if (cp) { copyText(cp.getAttribute("data-copy")); return; }
+    if (e.target.closest(".u-pick") || e.ctrlKey || e.metaKey) { togglePick(id); return; }
     var actBtn = e.target.closest("[data-act]");
     if (actBtn) {
       e.stopPropagation();
@@ -332,6 +507,10 @@
       return;
     }
     openFicha(id);
+  });
+
+  port.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && e.target.classList.contains("unit")) openFicha(e.target.getAttribute("data-id"));
   });
 
   // ---- borrar máquina (solo apagada) ---------------------------------
@@ -355,25 +534,28 @@
       "<p><b>Se borrará:</b></p><ul>" + plan.delete.map(function (i) { return li(i); }).join("") +
       (plan.snapshots ? "<li>" + plan.snapshots + " snapshot" + (plan.snapshots > 1 ? "s" : "") + "</li>" : "") + "</ul>" +
       (plan.keep.length ? "<p><b>Se conserva:</b></p><ul>" + plan.keep.map(function (i) { return li(i, true); }).join("") + "</ul>" : "") +
-      '<p class="muted">No se puede deshacer. Escribe <b class="mono">' + esc(plan.name) + "</b> para confirmar.</p></div>" +
-      '<div class="field"><input type="text" data-confirm autocomplete="off" spellcheck="false" placeholder="' + esc(plan.name) + '"></div>' +
+      '<p class="muted">No se puede deshacer. ¿Seguro que quieres borrarla? Escribe <b>sí</b> o <b>no</b>.</p></div>' +
+      '<div class="field"><input type="text" data-confirm autocomplete="off" spellcheck="false" placeholder="sí / no"></div>' +
       '<p class="errline" data-err hidden></p></div>' +
       '<div class="sheet-f"><button class="tbtn" data-x>Cancelar</button>' +
       '<button class="tbtn danger-solid" data-go disabled>' + svg(ICON.trash) + "Borrar definitivamente</button></div></div>";
     document.body.appendChild(wrap);
     var inp = wrap.querySelector("[data-confirm]"), go = wrap.querySelector("[data-go]"), err = wrap.querySelector("[data-err]");
     var close = function () { wrap.remove(); };
-    inp.addEventListener("input", function () { go.disabled = inp.value !== plan.name; });
-    inp.addEventListener("keydown", function (e) { if (e.key === "Enter" && !go.disabled) go.click(); if (e.key === "Escape") close(); });
+    inp.addEventListener("input", function () { go.disabled = !isYes(inp.value); });
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { if (isNo(inp.value)) close(); else if (!go.disabled) go.click(); }
+      if (e.key === "Escape") close();
+    });
     wrap.addEventListener("click", function (e) { if (e.target === wrap || e.target.closest("[data-x]")) close(); });
     go.addEventListener("click", async function () {
       go.disabled = true; err.hidden = true; go.lastChild.textContent = "Borrando…";
       try {
-        var r = await api("/api/machines/" + encodeURIComponent(id) + "?confirm=" + encodeURIComponent(inp.value), { method: "DELETE" });
+        var r = await api("/api/machines/" + encodeURIComponent(id) + "?confirm=" + encodeURIComponent(plan.name), { method: "DELETE" });
         close();
         toast("Borrada: " + plan.name + (r.errors && r.errors.length ? " (algún fichero no se pudo quitar: " + r.errors.join("; ") + ")" : ""),
           r.errors && r.errors.length ? "err" : "ok");
-        if (location.hash === "#ficha") show("maquinas");
+        if (fichaId === id) show(baseView);
         await loadMachines();
       } catch (e) {
         err.textContent = e.message; err.hidden = false; go.disabled = false; go.lastChild.textContent = "Borrar definitivamente";
@@ -391,6 +573,7 @@
   // ---- ficha -----------------------------------------------------------
   async function openFicha(id) {
     show("ficha");
+    fichaId = id; markRow();
     var body = document.getElementById("fichaBody");
     body.innerHTML = '<p class="muted">Cargando ficha…</p>';
     try {
@@ -398,6 +581,7 @@
         api("/api/machines/" + encodeURIComponent(id)),
         api("/api/networks").catch(function () { return []; }),
       ]);
+      if (fichaId !== id) return;   // ya se ha abierto otra ficha o cerrado esta
       var d = results[0];
       d._networks = (results[1] || []).filter(function (n) {
         return (n.machines || []).some(function (m) { return m.type + ":" + m.name === d.id; });
@@ -405,6 +589,7 @@
       d._kvmnets = (results[1] || []).filter(function (n) { return n.backend === "kvm"; });
       renderFicha(d);
     } catch (e) {
+      if (fichaId !== id) return;
       body.innerHTML = '<p class="errline">No se pudo cargar la ficha: ' + esc(e.message) + "</p>";
     }
   }
@@ -415,6 +600,13 @@
     fichaTab = b.getAttribute("data-ftab");
     this.querySelectorAll("[data-ftab]").forEach(function (x) { x.setAttribute("aria-selected", x === b ? "true" : "false"); });
     this.querySelectorAll("[data-fpane]").forEach(function (p) { p.hidden = p.getAttribute("data-fpane") !== fichaTab; });
+  });
+
+  nf("fichaBody").addEventListener("change", function (e) {
+    var sel = e.target.closest(".dproj .modsel"); if (!sel || !currentMachine) return;
+    currentMachine.module = sel.value;
+    patchModule(currentMachine.id, sel.value);
+    var top = this.querySelector(".detailtop"); if (top) top.style.cssText = paintStyle(currentMachine);
   });
 
   function lifecycleButtons(d) {
@@ -435,6 +627,8 @@
       html += '<button class="tbtn sm" data-resources="1">' + svg(ICON.cpu) + "Recursos</button>";
     }
     if (d.type === "openstack") {
+      html += '<button class="tbtn sm" data-osact="srv-fip" data-id="' + esc(d.id) + '">' +
+        svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>') + "IP flotante</button>";
       html += '<button class="tbtn sm" data-oslog="1">' + svg('<path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/>') + "Registro</button>";
       html += '<button class="tbtn sm" data-console="1">' + svg(ICON.term) + "Consola web</button>";
       return html;
@@ -454,13 +648,13 @@
     if (real(d.memory)) res.push(esc(d.memory));
     if (mainDisk) res.push(esc(mainDisk.capacity));
     var html = "";
-    html += '<div class="detailtop"><div class="dicon ' + t[0] + '">' +
+    html += '<div class="detailtop" style="' + paintStyle(d) + '"><div class="dicon ' + t[0] + '">' +
       svg(d.type === "docker" ? '<path d="M21 8l-9-5-9 5v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'
         : '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>') + "</div>" +
       '<div class="dinfo"><h2 id="fichaName">' + esc(d.name) + "</h2>" +
       '<div class="dmeta"><span class="pill ' + s[0] + '"><span class="dot"></span>' + s[1] + "</span>" +
       '<span class="badge ' + t[0] + '">' + t[1] + "</span>" +
-      (d.module ? '<span class="dproj"><span class="pdot" style="background:' + esc(projColor(d.module)) + '"></span>' + esc(d.module) + "</span>" : "") +
+      '<span class="modcell dproj">' + moduleSelect(d.module) + "</span>" +
       (res.length ? '<span class="sep">·</span><span>' + res.join(" · ") + "</span>" : "") +
       "</div></div>" +
       '<div class="lifecycle" data-id="' + esc(d.id) + '">' + lifecycleButtons(d) + "</div></div>";
@@ -492,7 +686,7 @@
       if (d.ports && d.ports.length) kv.push(["Puertos", d.ports.join(", ")]);
     }
     html += card("Características", '<dl class="kv">' + kv.map(function (p) {
-      return "<dt>" + esc(p[0]) + "</dt><dd>" + esc(p[1] || "—") + "</dd>";
+      return "<div><dt>" + esc(p[0]) + "</dt><dd>" + esc(p[1] || "—") + "</dd></div>";
     }).join("") + "</dl>");
     html += '</div><div class="col">';
     // Descripción y notas (editable al pinchar)
@@ -630,7 +824,7 @@
   document.getElementById("fichaBody").addEventListener("click", function (e) {
     var id = (e.target.closest(".lifecycle") || {}).getAttribute ? e.target.closest(".lifecycle").getAttribute("data-id") : null;
     var act = e.target.closest("[data-fichaact]");
-    if (act && id) { doAction(id, act.getAttribute("data-fichaact")); setTimeout(function () { openFicha(id); }, 800); return; }
+    if (act && id) { doAction(id, act.getAttribute("data-fichaact")); return; }
     if (e.target.closest("[data-console]") && id) {
       if (id.indexOf("openstack:") === 0 && window.KontrolOS) window.KontrolOS.console(id); else openConsole(id);
       return;
@@ -1273,11 +1467,37 @@
   }
   function activate(sid) {
     activeSid = sid;
-    sessions.forEach(function (s) { s.el.hidden = s.sid !== sid; });
-    renderStrip();
+    sessions.forEach(function (s) { s.el.hidden = !mosaic && s.sid !== sid; s.el.classList.toggle("on", s.sid === sid); });
+    renderStrip(); syncMosaic();
     var a = activeSession();
     if (a) { setTimeout(function () { remeasureAndFit(a); try { a.term.focus(); } catch (e) {} }, 30); }
   }
+  // Mosaico: todas las consolas a la vista; y, si se pide, lo que se escribe va a todas
+  var mosaic = false, broadcast = false;
+  function syncMosaic() {
+    var box = nf("termbox");
+    box.classList.toggle("mosaic", mosaic && sessions.length > 1);
+    if (!mosaic || sessions.length < 2) broadcast = false;
+    box.classList.toggle("casting", broadcast);
+    nf("consolegrid").setAttribute("aria-pressed", mosaic);
+    nf("consolecast").hidden = !(mosaic && sessions.length > 1);
+    nf("consolecast").setAttribute("aria-pressed", broadcast);
+    nf("consolestatus").textContent = broadcast ? "Lo que escribas va a las " + sessions.length + " consolas" : "";
+  }
+  function setMosaic(on) {
+    mosaic = on; if (on) setDock(true);
+    sessions.forEach(function (s) { s.el.hidden = !mosaic && s.sid !== activeSid; });
+    syncMosaic();
+    setTimeout(function () { sessions.forEach(function (s) { if (!s.el.hidden) remeasureAndFit(s); }); }, 60);
+  }
+  nf("docktog").addEventListener("click", function () { setDock(!nf("dock").classList.contains("open")); });
+  nf("consolegrid").addEventListener("click", function () { setMosaic(!mosaic); });
+  nf("consolecast").addEventListener("click", function () { broadcast = !broadcast; syncMosaic(); var a = activeSession(); if (a) a.term.focus(); });
+  function sendKeys(s, data) {
+    trackClear(s, data);
+    if (s.ws && s.ws.readyState === 1) s.ws.send(new TextEncoder().encode(data));
+  }
+
   function closeSession(sid) {
     var i = -1;
     for (var k = 0; k < sessions.length; k++) if (sessions[k].sid === sid) { i = k; break; }
@@ -1289,9 +1509,9 @@
     sessions.splice(i, 1);
     if (activeSid === sid) {
       var next = sessions[i] || sessions[i - 1] || null;
-      if (next) activate(next.sid); else { activeSid = null; renderStrip(); }
+      if (next) activate(next.sid); else { activeSid = null; renderStrip(); syncMosaic(); }
     } else {
-      renderStrip();
+      renderStrip(); syncMosaic();
     }
   }
 
@@ -1305,7 +1525,7 @@
     document.getElementById("termbox").appendChild(el);
 
     var term = new Terminal({ fontFamily: '"IBM Plex Mono", monospace', fontSize: fontSize, cursorBlink: true,
-      scrollback: 5000, theme: { background: "#0c0e13", foreground: "#c3cbd6" } });
+      scrollback: 5000, theme: { background: "#0a0b0a", foreground: "#e6e8e6", cursor: "#00c758" } });
     var fit = null;
     try { fit = new FitAddon.FitAddon(); term.loadAddon(fit); } catch (e) { fit = null; }
     term.open(el);
@@ -1315,9 +1535,11 @@
     sessions.push(s);
 
     term.onData(function (data) {
-      trackClear(s, data);
-      if (s.ws && s.ws.readyState === 1) s.ws.send(new TextEncoder().encode(data));
+      // solo se reparte lo que teclea la persona, no las respuestas automáticas del terminal
+      var auto = /^\x1b(\[[?>]?[\d;]*[cRn]|\[[IO]|\]|P)/.test(data);
+      (broadcast && !auto && s.sid === activeSid ? sessions : [s]).forEach(function (x) { sendKeys(x, data); });
     });
+    el.addEventListener("mousedown", function () { if (mosaic && activeSid !== sid) activate(sid); });
     term.onResize(function () { fitSession(s); });
 
     activate(sid);
@@ -1359,6 +1581,7 @@
   function setConsoleMax(on) {
     var box = document.getElementById("termbox");
     if (!box) return;
+    if (on) setDock(true);
     box.classList.toggle("maxed", on);
     document.getElementById("consolereduce").hidden = !on;
     var a = activeSession();
@@ -1389,19 +1612,43 @@
   }
 
   document.getElementById("consolestart").addEventListener("click", function () {
-    newSession(document.getElementById("consolesel").value);
+    consoleMenu(nf("consolemenu").hidden);
   });
+  // Menú propio: el desplegable nativo de WebKit se cierra al soltar el ratón.
+  function consoleMenu(on) {
+    var menu = nf("consolemenu");
+    menu.hidden = !on;
+    nf("consolestart").setAttribute("aria-expanded", on);
+    if (!on) return;
+    fillConsoleSelect();
+    menu.innerHTML = machines.filter(function (m) { return m.state === "run"; }).map(function (m) {
+      return '<button role="menuitem" data-con="' + esc(m.id) + '" style="' + paintStyle(m) + '"><i></i><b>' + esc(m.name) + "</b><span>" + ty(m.type)[1] + "</span></button>";
+    }).join("");
+  }
+  nf("consolemenu").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-con]"); if (!b) return;
+    consoleMenu(false);
+    setDock(true);
+    nf("consolesel").value = b.getAttribute("data-con");
+    newSession(b.getAttribute("data-con"));
+  });
+  document.addEventListener("click", function (e) {
+    if (!nf("consolemenu").hidden && !e.target.closest("#consolemenu, #consolestart")) consoleMenu(false);
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !nf("consolemenu").hidden) { consoleMenu(false); nf("consolestart").focus(); e.stopImmediatePropagation(); }
+  }, true);
   document.getElementById("termstrip").addEventListener("click", function (e) {
     var x = e.target.closest("[data-close]");
     if (x) { e.stopPropagation(); closeSession(parseInt(x.getAttribute("data-close"), 10)); return; }
     var chip = e.target.closest("[data-sid]");
-    if (chip) activate(parseInt(chip.getAttribute("data-sid"), 10));
+    if (chip) { setDock(true); activate(parseInt(chip.getAttribute("data-sid"), 10)); }
   });
   document.getElementById("consolemax").addEventListener("click", function () {
     setConsoleMax(!document.getElementById("termbox").classList.contains("maxed"));
   });
   document.getElementById("consolereduce").addEventListener("click", function () { setConsoleMax(false); });
-  window.addEventListener("resize", function () { fitSession(activeSession()); });
+  window.addEventListener("resize", function () { (mosaic ? sessions : [activeSession()]).forEach(function (x) { fitSession(x); }); });
 
   // La webfont puede cargar después de abrir una consola: al estar lista,
   // forzamos remedir todas las sesiones para que no se solapen los glifos.
@@ -1419,7 +1666,7 @@
     var ro = new ResizeObserver(function () {
       if (roPending) return;
       roPending = true;
-      requestAnimationFrame(function () { roPending = false; fitSession(activeSession(), false); });
+      requestAnimationFrame(function () { roPending = false; (mosaic ? sessions : [activeSession()]).forEach(function (x) { fitSession(x, false); }); });
     });
     try { ro.observe(document.getElementById("termbox")); } catch (e) {}
   }
@@ -1430,8 +1677,8 @@
     var handle = document.getElementById("termresizer");
     if (!box || !handle) return;
     try {
-      var saved = parseInt(localStorage.getItem("kontrol-term-h") || localStorage.getItem("nexora-term-h"), 10);
-      if (saved >= 240) box.style.height = saved + "px";
+      var saved = parseInt(localStorage.getItem("kontrol-dock-h"), 10);
+      if (saved >= 140) box.style.height = Math.min(saved, window.innerHeight - 220) + "px";
     } catch (e) {}
     var dragging = false, startY = 0, startH = 0;
     handle.addEventListener("pointerdown", function (e) {
@@ -1442,14 +1689,14 @@
     });
     handle.addEventListener("pointermove", function (e) {
       if (!dragging) return;
-      var h = Math.max(240, Math.min(window.innerHeight - 120, startH + (e.clientY - startY)));
+      var h = Math.max(140, Math.min(window.innerHeight - 220, startH - (e.clientY - startY)));
       box.style.height = h + "px";
     });
     function endDrag() {
       if (!dragging) return;
       dragging = false;
       document.body.style.userSelect = "";
-      try { localStorage.setItem("kontrol-term-h", Math.round(box.getBoundingClientRect().height)); } catch (e) {}
+      try { localStorage.setItem("kontrol-dock-h", Math.round(box.getBoundingClientRect().height)); } catch (e) {}
       fitSession(activeSession());
     }
     handle.addEventListener("pointerup", endDrag);
@@ -1491,7 +1738,7 @@
   function projCard(m) {
     var t = ty(m.type), s = st(m.state);
     return '<div class="pslot" data-id="' + esc(m.id) + '">' +
-      '<button class="pcard" draggable="' + (activeChip("projgroup") === "project") + '" data-id="' + esc(m.id) + '">' +
+      '<button class="pcard" style="' + paintStyle(m) + '" draggable="' + (activeChip("projgroup") === "project") + '" data-id="' + esc(m.id) + '">' +
       '<span class="pc-top"><span class="sdot ' + s[2] + '" title="' + s[1] + '"></span><span class="pc-name">' + esc(m.name) + "</span>" +
       '<span class="badge ' + t[0] + '">' + t[1] + "</span></span>" +
       '<span class="pc-specs"><span>' + specs(m) + '</span><span class="pc-state ' + s[2] + '">' + s[1] + "</span></span>" +
@@ -1756,7 +2003,12 @@
     nf("projmodal-cancel").addEventListener("click", function () { nf("projmodal").hidden = true; });
     nf("projmodal-save").addEventListener("click", saveProject);
     nf("f-pname").addEventListener("keydown", function (e) { if (e.key === "Enter") saveProject(); });
-    nf("f-pconfirm").addEventListener("input", function () { nf("projmodal-delete").disabled = this.value !== projEditing; });
+    nf("f-pconfirm").addEventListener("input", function () { nf("projmodal-delete").disabled = !isYes(this.value); });
+    nf("f-pconfirm").addEventListener("keydown", function (e) {
+      if (e.key !== "Enter") return;
+      if (isNo(this.value)) { this.value = ""; nf("projmodal-delete").disabled = true; }
+      else if (isYes(this.value)) deleteProject();
+    });
     nf("projmodal-delete").addEventListener("click", deleteProject);
     nf("projmodal").addEventListener("click", function (e) { if (e.target.id === "projmodal") nf("projmodal").hidden = true; });
     nf("powermodal-x").addEventListener("click", function () { nf("powermodal").hidden = true; });
@@ -2092,7 +2344,7 @@
   function toggleTheme() {
     var next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", next);
-    try { localStorage.setItem("kontrol-theme", next); } catch (e) {}
+    try { localStorage.setItem("kontrol-panel", next); } catch (e) {}
     syncThemeBtn();
   }
 
@@ -2162,11 +2414,12 @@
       var b = e.target.closest("[data-proj]"); if (!b) return;
       var name = b.getAttribute("data-proj"), sel = nf("modulosel");
       sel.value = sel.value === name ? "all" : name;   // segundo clic quita el filtro
-      show("maquinas"); applyFilters(); renderRailProjects();
+      applyFilters(); renderRailProjects();
     });
     await loadMachines();
 
     var start = (location.hash || "").replace("#", "");
+    if (start === "ficha") start = "maquinas";   // al recargar no hay ninguna ficha elegida
     show(VIEWS.indexOf(start) >= 0 ? start : "maquinas");
 
     // refresco periódico de la lista + métricas
@@ -2176,7 +2429,10 @@
   // Lo que necesita el módulo de OpenStack (os.js)
   window.Kontrol = { api: api, esc: esc, toast: toast, svg: svg, ICON: ICON, st: st, show: show,
     openFicha: openFicha, reload: loadMachines, projColor: projColor,
-    machines: function () { return machines; } };
+    machines: function () { return machines; }, modules: function () { return modules; },
+    doAction: doAction, openConsole: openConsole, openPower: openPower, openTopology: openTopology, copy: copyText,
+    ramOf: ramOf, ramFree: ramFree, effState: effState, paintStyle: paintStyle, port: port, renderRows: renderRows,
+    picked: picked, togglePick: togglePick, setDock: setDock, mosaic: setMosaic };
 
   init();
 })();

@@ -26,6 +26,7 @@
     link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
     unlink: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1M3 3l18 18"/>',
     grow: ICON.grow,
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>',
   };
 
   // ---- utilidades ---------------------------------------------------------
@@ -146,14 +147,16 @@
     return wrap;
   }
 
-  // Borrado seguro: hay que escribir el nombre
+  // Borrado: basta con escribir sí o no
   function confirmDelete(what, name, text, run) {
     modal({
       title: "Borrar " + what, ok: "Borrar", danger: true,
-      intro: text + " Escribe <b>" + esc(name) + "</b> para confirmar.",
-      fields: [{ id: "confirm", label: "Nombre", placeholder: name }],
+      intro: text + " ¿Seguro que quieres borrar <b>" + esc(name) + "</b>? Escribe <b>sí</b> o <b>no</b>.",
+      fields: [{ id: "confirm", label: "¿Borrar?", placeholder: "sí / no" }],
       onSave: async function (v) {
-        if (v.confirm !== name) throw new Error("El nombre no coincide.");
+        var ans = (v.confirm || "").trim().toLowerCase();
+        if (ans === "no") return;
+        if (ans !== "sí" && ans !== "si") throw new Error("Escribe sí o no.");
         await run();
       },
     });
@@ -189,10 +192,10 @@
     var used = pair[0] || 0, lim = pair[1];
     var u = conv ? conv(used) : used, l = conv ? conv(lim) : lim;
     var pct = lim > 0 ? used * 100 / lim : 0;
-    var col = pct >= 90 ? "var(--crit)" : pct >= 70 ? "var(--warn)" : "var(--accent)";
+    var col = pct >= 90 ? "var(--crit)" : pct >= 70 ? "var(--warn)" : "var(--cool)";
     return '<div class="tile"><div class="lbl">' + lbl + '</div><div class="big num">' + u + "<small>/ " +
-      (lim < 0 ? "∞" : l) + (unit ? " " + unit : "") + '</small></div><div class="meter"><i style="width:' +
-      Math.min(pct, 100) + "%;background:" + col + '"></i></div></div>';
+      (lim < 0 ? "∞" : l) + (unit ? " " + unit : "") + '</small></div><div class="ring" style="--p:' +
+      Math.min(pct, 100) + ";--c:" + col + '"><b>' + Math.round(pct) + "</b></div></div>";
   }
   async function renderQuota() {
     var el = nf("osquota");
@@ -263,6 +266,7 @@
         '<td><div class="rowacts">' +
         (on ? ibtn("Apagar", "srv-stop", IC.stop, m.id) + ibtn("Reiniciar", "srv-reboot", IC.reboot, m.id)
           : ibtn("Encender", "srv-start", IC.play, m.id)) +
+        ibtn("IP flotante", "srv-fip", IC.globe, m.id) +
         ibtn("Consola web", "srv-console", IC.term, m.id) + ibtn("Registro de arranque", "srv-log", IC.log, m.id) +
         ibtn("Borrar", "srv-del", IC.trash, m.id, m.name, true) + "</div></td></tr>";
     }), 900);
@@ -523,6 +527,54 @@
         ibtn("Liberar", "fip-del", IC.trash, ip.id, ip.ip, true) + "</div></td></tr>";
     }));
   };
+  // IP flotante desde la propia instancia: asociar una libre, pedir una nueva o desasociar la que tenga
+  async function serverFip(mid) {
+    var name = osName(mid);
+    var r = await Promise.all([api("/api/openstack/floating-ips"),
+      cached("external", "/api/openstack/external-networks").catch(function () { return []; })]);
+    var ips = r[0], mine = ips.filter(function (ip) { return ip.server === name; });
+    function path(id, what) { return "/api/openstack/floating-ips/" + encodeURIComponent(id) + "/" + what; }
+    function done() {
+      setTimeout(function () {                          // Nova tarda un poco en ver el cambio
+        var ficha = document.querySelector('.view[data-view="ficha"]');
+        if (ficha && !ficha.hidden) {
+          if (ficha.querySelector('.lifecycle[data-id="' + CSS.escape(mid) + '"]')) N.openFicha(mid);
+        } else if (cur === "servers") refresh();
+      }, 1500);
+    }
+    if (mine.length) {
+      modal({
+        title: "IP flotante de " + name, ok: "Desasociar", danger: true,
+        intro: "Al desasociarla dejarás de llegar a la instancia por esa IP, pero sigue reservada en tu proyecto.",
+        fields: [{ id: "ip", label: "IP asociada", type: "select", options: mine.map(function (ip) {
+          return { value: ip.id, label: ip.ip + (ip.fixed_ip ? " → " + ip.fixed_ip : "") };
+        }) }],
+        onSave: async function (v) { await post(path(v.ip, "disassociate")); toast("IP desasociada de " + name, "ok"); done(); },
+      });
+      return;
+    }
+    var opts = ips.filter(function (ip) { return !ip.server && !ip.fixed_ip; }).map(function (ip) {
+      return { value: ip.id, label: ip.ip + " (libre)" };
+    }).concat(r[1].map(function (e) { return { value: "new:" + e.id, label: "Pedir una IP nueva de " + e.name }; }));
+    if (!opts.length) { toast("No hay IPs flotantes libres ni redes externas de donde pedirlas.", "err"); return; }
+    var got = {};                                       // IP ya pedida: si falla la asociación, al reintentar no se pide otra
+    modal({
+      title: "Asociar IP flotante a " + name, ok: "Asociar",
+      fields: [{ id: "ip", label: "IP flotante", type: "select", options: opts }],
+      onSave: async function (v) {
+        var ip = ips.filter(function (x) { return x.id === v.ip; })[0] || got[v.ip];
+        if (!ip) {
+          var addr = (await post("/api/openstack/floating-ips", { network_id: v.ip.slice(4) })).ip;
+          ip = (await api("/api/openstack/floating-ips")).filter(function (x) { return x.ip === addr; })[0];
+          if (!ip) throw new Error("Se ha reservado " + addr + ", pero no aparece en la lista. Mírala en «IPs flotantes».");
+          got[v.ip] = ip;
+        }
+        try { await post(path(ip.id, "associate"), { server: name }); }
+        catch (e) { throw new Error(ip.ip + " está reservada, pero no se ha podido asociar: " + e.message); }
+        toast(ip.ip + " → " + name, "ok"); done();
+      },
+    });
+  }
   function pickServer(title, run) {
     var list = N.machines().filter(function (m) { return m.type === "openstack"; });
     modal({
@@ -625,6 +677,7 @@
     "srv-stop": function (id) { act(machineAction(id, "stop"), "Apagando " + osName(id), later); },
     "srv-reboot": function (id) { act(machineAction(id, "reboot"), "Reiniciando " + osName(id), later); },
     "srv-console": function (id) { openConsole(id); },
+    "srv-fip": function (id) { serverFip(id).catch(function (e) { toast("Error: " + e.message, "err"); }); },
     "srv-log": function (id) { showLog(id); },
     "srv-del": function (id, name) {
       confirmDelete("instancia", name, "Se borra la instancia de OpenStack (y su volumen de arranque si se creó para borrarse con ella).",
