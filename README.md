@@ -14,9 +14,9 @@ Kontrol reúne en una sola interfaz las máquinas virtuales de **libvirt/KVM**, 
 
 ## Capturas
 
-| Máquinas | Proyectos |
+| Inicio | Proyectos |
 |---|---|
-| ![Máquinas](docs/capturas/maquinas.png) | ![Proyectos](docs/capturas/proyectos.png) |
+| ![Inicio](docs/capturas/maquinas.png) | ![Proyectos](docs/capturas/proyectos.png) |
 | **Topología** | **Redes** |
 | ![Topología](docs/capturas/topologia.png) | ![Redes](docs/capturas/redes.png) |
 
