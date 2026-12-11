@@ -14,7 +14,7 @@ Type=simple
 User=jesusfigueroa
 WorkingDirectory=/home/jesusfigueroa/Nexora
 Environment=KONTROL_HOST=127.0.0.1
-Environment=KONTROL_PORT=8080
+Environment=KONTROL_PORT=9091
 ExecStart=/home/jesusfigueroa/Nexora/.venv/bin/uvicorn app.main:app --host ${KONTROL_HOST} --port ${KONTROL_PORT}
 Restart=on-failure
 

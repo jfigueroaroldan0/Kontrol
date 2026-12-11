@@ -30,4 +30,4 @@ python -m pip install -r requirements.txt
 echo
 echo "Listo. Arranca Kontrol con:"
 echo "    ./run.sh"
-echo "y abre http://127.0.0.1:8080 en el navegador."
+echo "y abre http://127.0.0.1:9091 en el navegador."

@@ -16,7 +16,7 @@ DB_PATH = Path(os.environ.get("KONTROL_DB", DATA_DIR / "kontrol.db"))
 
 # Servidor — por defecto solo accesible desde la propia máquina.
 HOST = os.environ.get("KONTROL_HOST", "127.0.0.1")
-PORT = int(os.environ.get("KONTROL_PORT", "8080"))
+PORT = int(os.environ.get("KONTROL_PORT", "9091"))
 
 # Conexión a libvirt (KVM/QEMU).
 LIBVIRT_URI = os.environ.get("KONTROL_LIBVIRT_URI", "qemu:///system")

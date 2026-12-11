@@ -9,7 +9,7 @@ if [[ -d .venv ]]; then
 fi
 
 HOST="${KONTROL_HOST:-127.0.0.1}"
-PORT="${KONTROL_PORT:-8080}"
+PORT="${KONTROL_PORT:-9091}"
 
 echo "Kontrol escuchando en http://${HOST}:${PORT}"
 exec uvicorn app.main:app --host "$HOST" --port "$PORT" "$@"

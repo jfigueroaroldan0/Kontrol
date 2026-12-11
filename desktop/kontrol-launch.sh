@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOST="${KONTROL_HOST:-127.0.0.1}"
-PORT="${KONTROL_PORT:-8080}"
+PORT="${KONTROL_PORT:-9091}"
 URL="http://${HOST}:${PORT}"
 
 # ¿hay algo escuchando ya en el puerto? (sin dependencias externas)

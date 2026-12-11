@@ -94,10 +94,10 @@ cd Nexora
 
 ```bash
 ./run.sh
-# Kontrol escuchando en http://127.0.0.1:8080
+# Kontrol escuchando en http://127.0.0.1:9091
 ```
 
-Abre <http://127.0.0.1:8080>.
+Abre <http://127.0.0.1:9091>.
 
 Como servicio systemd (opcional): edita `kontrol.service`, cópialo a `/etc/systemd/system/` y:
 
@@ -111,7 +111,7 @@ sudo systemctl enable --now kontrol
 | Variable | Por defecto | Descripción |
 |----------|-------------|-------------|
 | `KONTROL_HOST` | `127.0.0.1` | Interfaz donde escucha |
-| `KONTROL_PORT` | `8080` | Puerto |
+| `KONTROL_PORT` | `9091` | Puerto |
 | `KONTROL_LIBVIRT_URI` | `qemu:///system` | URI de libvirt |
 | `KONTROL_LXC_SUDO` | `1` | Usa `sudo` para las órdenes `lxc-*` |
 | `KONTROL_BACKENDS` | `kvm,docker,lxc` | Backends activos |

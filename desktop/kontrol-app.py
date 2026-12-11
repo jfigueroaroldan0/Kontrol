@@ -14,7 +14,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
 
-URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080"
+URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:9091"
 
 # Para que GNOME asocie la ventana con el icono y la entrada de menú "kontrol".
 GLib.set_prgname("kontrol")
